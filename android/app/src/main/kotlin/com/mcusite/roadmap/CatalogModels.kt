@@ -1,0 +1,1257 @@
+package com.mcusite.roadmap
+
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+
+data class Era(
+    val id: String,
+    val num: String,
+    val title: String,
+    val years: String,
+    val overview: String,
+)
+
+data class Milestone(
+    val id: String,
+    val era: String,
+    val year: String,
+    val title: String,
+    val issues: String,
+    val cover: String?,
+    val issueBadge: String?,
+    val wiki: String,
+    val summary: String,
+    val verdict: String,
+    val verdictLabel: String,
+    val skipNote: String,
+    val links: Map<String, String> = emptyMap(),
+)
+
+data class Track(
+    val id: String,
+    val label: String,
+    val ids: Set<String>?,
+    val note: String,
+)
+
+data class Catalog(
+    val eras: List<Era>,
+    val roadmap: List<Milestone>,
+    val tracks: List<Track>,
+    val searchMeta: Map<String, String>,
+)
+
+data class ReleaseItem(
+    val title: String,
+    val thumb: String?,
+    val url: String,
+    val publisherId: String = "marvel",
+)
+
+data class LookupItem(
+    val title: String,
+    val thumb: String?,
+    val extract: String,
+    val url: String,
+    val sourceName: String,
+    val publisherId: String = "marvel",
+)
+
+data class WikiDetail(
+    val title: String,
+    val thumb: String?,
+    val extract: String,
+    val fullUrl: String,
+    val hasPlot: Boolean = false,
+)
+
+data class A11ySettings(
+    val fontScale: Float = 1.0f,
+    val highContrast: Boolean = false,
+    val dyslexiaSpacing: Boolean = false,
+)
+
+data class UserProfile(
+    val displayName: String = "Reader",
+    val avatarPresetId: String = "spidey",
+    val customAvatarPath: String? = null,
+    val favoritePublishers: Set<String> = setOf("marvel", "dc", "dark_horse", "image"),
+    val onboardingCompleted: Boolean = false,
+)
+
+fun copyAvatarToAppStorage(context: Context, uri: Uri): String? = runCatching {
+    val dest = File(context.filesDir, "profile_avatar.jpg")
+    context.contentResolver.openInputStream(uri)?.use { input ->
+        dest.outputStream().use { output -> input.copyTo(output) }
+    } ?: return null
+    dest.absolutePath
+}.getOrNull()
+
+data class LibraryFolder(
+    val uri: String,
+    val label: String,
+)
+
+fun parseLibraryFoldersJson(raw: String): List<LibraryFolder> = runCatching {
+    val arr = JSONArray(raw)
+    buildList {
+        val seen = HashSet<String>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val uri = o.optString("uri").trim()
+            if (uri.isNotBlank() && seen.add(uri)) {
+                add(LibraryFolder(uri = uri, label = o.optString("label").ifBlank { "Folder" }))
+            }
+        }
+    }
+}.getOrDefault(emptyList())
+
+fun libraryFoldersToJsonArray(folders: List<LibraryFolder>): JSONArray = JSONArray().apply {
+    folders.distinctBy { it.uri }.forEach { f ->
+        put(JSONObject().put("uri", f.uri).put("label", f.label))
+    }
+}
+
+data class ComicLibraryEntry(
+    val id: String,
+    val title: String,
+    val filePath: String,
+    val format: String,
+    val currentPage: Int = 0,
+    val totalPages: Int = 0,
+    val lastOpenedAt: Long = System.currentTimeMillis(),
+    val fromFolder: Boolean = false,
+    val folderUri: String? = null,
+    val originalFileName: String? = null,
+    val coverUrl: String? = null,
+    val matchedWikiTitle: String? = null,
+    val matchedUrl: String? = null,
+    val matchedMilestoneId: String? = null,
+    val metadataMatched: Boolean = false,
+)
+
+data class CustomListItem(
+    val type: String, // "milestone" | "comic"
+    val refId: String,
+    val title: String,
+)
+
+data class CustomReadingList(
+    val id: String,
+    val name: String,
+    val note: String = "",
+    val items: List<CustomListItem> = emptyList(),
+    val createdAt: Long = System.currentTimeMillis(),
+)
+
+fun toggleItemInCustomLists(
+    lists: List<CustomReadingList>,
+    listId: String,
+    item: CustomListItem,
+): List<CustomReadingList> = lists.map { cur ->
+    if (cur.id != listId) cur
+    else {
+        val exists = cur.items.any { it.type == item.type && it.refId == item.refId }
+        val nextItems = if (exists) {
+            cur.items.filterNot { it.type == item.type && it.refId == item.refId }
+        } else {
+            cur.items + item
+        }
+        cur.copy(items = nextItems)
+    }
+}
+
+fun customListsToJsonArray(lists: List<CustomReadingList>): JSONArray {
+    val arr = JSONArray()
+    lists.forEach { list ->
+        val itemsArr = JSONArray()
+        list.items.forEach { it ->
+            itemsArr.put(
+                JSONObject()
+                    .put("type", it.type)
+                    .put("refId", it.refId)
+                    .put("title", it.title),
+            )
+        }
+        arr.put(
+            JSONObject()
+                .put("id", list.id)
+                .put("name", list.name)
+                .put("note", list.note)
+                .put("items", itemsArr)
+                .put("createdAt", list.createdAt),
+        )
+    }
+    return arr
+}
+
+fun parseCustomListsJsonArray(arr: JSONArray?): List<CustomReadingList> {
+    if (arr == null) return emptyList()
+    return buildList {
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val name = o.optString("name").trim()
+            if (name.isBlank()) continue
+            val itemsArr = o.optJSONArray("items")
+            val items = buildList {
+                if (itemsArr != null) {
+                    for (j in 0 until itemsArr.length()) {
+                        val io = itemsArr.optJSONObject(j) ?: continue
+                        val type = io.optString("type").ifBlank { "milestone" }
+                        val refId = io.optString("refId")
+                        val title = io.optString("title")
+                        if (refId.isNotBlank() && title.isNotBlank()) {
+                            add(CustomListItem(type = type, refId = refId, title = title))
+                        }
+                    }
+                }
+            }
+            add(
+                CustomReadingList(
+                    id = o.optString("id").ifBlank { "list_${System.currentTimeMillis()}_$i" },
+                    name = name,
+                    note = o.optString("note").trim(),
+                    items = items,
+                    createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                ),
+            )
+        }
+    }
+}
+
+private val COMIC_ARCHIVE_EXT_RE = Regex("\\.(cbz|cbr|zip|pdf)$", RegexOption.IGNORE_CASE)
+private val BRACKET_TAG_RE = Regex("\\[[^\\]]*]")
+private val PAREN_TAG_RE = Regex("\\([^)]*\\)")
+private val COMIC_QUERY_NOISE_RE = Regex(
+    "\\b(collection|omnibus|tpb|trade paperback|complete|edition|deluxe|hardcover|hc|vol(?:ume)?|book|digital|getcomics|empire|kileko|minutemen|dcp|webrip|c2c|hd|fixed|repack|scan)\\b",
+    RegexOption.IGNORE_CASE,
+)
+
+fun cleanComicFileName(raw: String): String {
+    var s = raw.trim()
+        .replace(COMIC_ARCHIVE_EXT_RE, "")
+        .replace('_', ' ')
+        .replace(BRACKET_TAG_RE, " ")
+        .replace(PAREN_TAG_RE, " ")
+    s = s.replace(Regex("""\s+[-–—]\s*$"""), "")
+        .replace(Regex("""\s{2,}"""), " ")
+        .trim(' ', '-', '_', '.', '–', '—')
+    return s.ifBlank { raw.replace(COMIC_ARCHIVE_EXT_RE, "").trim() }
+}
+
+fun buildComicLookupQuery(raw: String): String {
+    val clean = cleanComicFileName(raw)
+    val stripped = clean
+        .replace(Regex("""\s+[-–—]\s+|:\s*"""), " ")
+        .replace(COMIC_QUERY_NOISE_RE, " ")
+        .replace(Regex("""\s{2,}"""), " ")
+        .trim()
+    return stripped.ifBlank { clean }
+}
+
+private val COMIC_IMAGE_EXTS = setOf("jpg", "jpeg", "png", "webp", "gif")
+
+fun isComicImageEntry(name: String): Boolean {
+    if (name.endsWith("/")) return false
+    val norm = name.replace('\\', '/')
+    if (norm.startsWith("__MACOSX/", ignoreCase = true)) return false
+    val base = norm.substringAfterLast('/')
+    if (base.startsWith(".") || base.isBlank()) return false
+    val ext = base.substringAfterLast('.', "").lowercase()
+    return ext in COMIC_IMAGE_EXTS
+}
+
+fun naturalComicCompare(a: String, b: String): Int {
+    val la = a.lowercase()
+    val lb = b.lowercase()
+    var ia = 0
+    var ib = 0
+    while (ia < la.length && ib < lb.length) {
+        val ca = la[ia]
+        val cb = lb[ib]
+        if (ca.isDigit() && cb.isDigit()) {
+            var ea = ia
+            while (ea < la.length && la[ea].isDigit()) ea++
+            var eb = ib
+            while (eb < lb.length && lb[eb].isDigit()) eb++
+            val sa = la.substring(ia, ea).trimStart('0')
+            val sb = lb.substring(ib, eb).trimStart('0')
+            if (sa.length != sb.length) return sa.length.compareTo(sb.length)
+            val cmp = sa.compareTo(sb)
+            if (cmp != 0) return cmp
+            val lenCmp = (ea - ia).compareTo(eb - ib)
+            if (lenCmp != 0) return lenCmp
+            ia = ea
+            ib = eb
+        } else {
+            if (ca != cb) return ca.compareTo(cb)
+            ia++
+            ib++
+        }
+    }
+    return la.length.compareTo(lb.length)
+}
+
+data class ParsedIssue(
+    val series: String,
+    val yearHint: String?,
+    val number: Int,
+    val isAnnual: Boolean,
+    val label: String,
+)
+
+data class ResolvedIssue(
+    val displayLabel: String,
+    val wikiTitle: String,
+    val thumb: String?,
+    val url: String,
+)
+
+data class IssueDetail(
+    val title: String,
+    val coverUrl: String?,
+    val releaseDate: String?,
+    val coverDate: String? = null,
+    val writers: String?,
+    val pencilers: String?,
+    val inkers: String?,
+    val colorists: String?,
+    val letterers: String?,
+    val editors: String?,
+    val coverArtists: String?,
+    val synopsis: String,
+    val appearances: List<String> = emptyList(),
+    val notes: List<String> = emptyList(),
+    val trivia: List<String> = emptyList(),
+    val previousIssueTitle: String?,
+    val previousIssueLabel: String?,
+    val nextIssueTitle: String?,
+    val nextIssueLabel: String?,
+    val url: String,
+    val sourceLabel: String? = null,
+)
+
+data class ComicSource(
+    val id: String,
+    val name: String,
+    val urlTemplate: String,
+    val isDirectDownload: Boolean = false,
+    val enabled: Boolean = true,
+    val builtIn: Boolean = false,
+    val publishers: Set<String> = emptySet(),
+)
+
+val BUILT_IN_SOURCES: List<ComicSource> = listOf(
+    ComicSource(
+        id = "getcomics",
+        name = "GetComics",
+        urlTemplate = "https://getcomics.org/?s={query}",
+        isDirectDownload = false,
+        enabled = true,
+        builtIn = true,
+    ),
+    ComicSource(
+        id = "comics_codes",
+        name = "Comics.codes",
+        urlTemplate = "https://comics.codes/?s={query}",
+        isDirectDownload = false,
+        enabled = true,
+        builtIn = true,
+    ),
+)
+
+val BUILT_IN_DB_SOURCES: List<ComicSource> = listOf(
+    ComicSource(
+        id = "marvel_db",
+        name = "Marvel Database",
+        urlTemplate = "https://marvel.fandom.com/wiki/Special:Search?query={query}",
+        isDirectDownload = false,
+        enabled = true,
+        builtIn = true,
+        publishers = setOf("marvel"),
+    ),
+    ComicSource(
+        id = "cmro",
+        name = "CMRO",
+        urlTemplate = "https://cmro.travis-starnes.com/search.php?search={query}",
+        isDirectDownload = false,
+        enabled = true,
+        builtIn = true,
+        publishers = setOf("marvel"),
+    ),
+    ComicSource(
+        id = "dc_db",
+        name = "DC Database",
+        urlTemplate = "https://dc.fandom.com/wiki/Special:Search?query={query}",
+        isDirectDownload = false,
+        enabled = true,
+        builtIn = true,
+        publishers = setOf("dc"),
+    ),
+    ComicSource(
+        id = "image_db",
+        name = "Image Comics Wiki",
+        urlTemplate = "https://imagecomics.fandom.com/wiki/Special:Search?query={query}",
+        isDirectDownload = false,
+        enabled = true,
+        builtIn = true,
+        publishers = setOf("image"),
+    ),
+    ComicSource(
+        id = "dark_horse_db",
+        name = "Dark Horse Wiki",
+        urlTemplate = "https://darkhorse.fandom.com/wiki/Special:Search?query={query}",
+        isDirectDownload = false,
+        enabled = true,
+        builtIn = true,
+        publishers = setOf("dark_horse"),
+    ),
+    ComicSource(
+        id = "idw_db",
+        name = "TMNT / IDW Wiki",
+        urlTemplate = "https://turtlepedia.fandom.com/wiki/Special:Search?query={query}",
+        isDirectDownload = false,
+        enabled = true,
+        builtIn = true,
+        publishers = setOf("idw"),
+    ),
+    ComicSource(
+        id = "locg",
+        name = "League of Comic Geeks",
+        urlTemplate = "https://leagueofcomicgeeks.com/search?keyword={query}",
+        isDirectDownload = false,
+        enabled = true,
+        builtIn = true,
+    ),
+    ComicSource(
+        id = "gcd",
+        name = "Grand Comics Database",
+        urlTemplate = "https://www.comics.org/searchNew/?q={query}",
+        isDirectDownload = false,
+        enabled = true,
+        builtIn = true,
+    ),
+    ComicSource(
+        id = "openlibrary",
+        name = "Open Library",
+        urlTemplate = "https://openlibrary.org/search?q={query}",
+        isDirectDownload = false,
+        enabled = true,
+        builtIn = true,
+    ),
+    ComicSource(
+        id = "wikipedia",
+        name = "Wikipedia",
+        urlTemplate = "https://en.wikipedia.org/wiki/Special:Search?search={query}",
+        isDirectDownload = false,
+        enabled = true,
+        builtIn = true,
+    ),
+)
+
+fun filterDbSourcesForPublisher(dbSources: List<ComicSource>, publisherId: String?): List<ComicSource> =
+    dbSources.filter { src ->
+        src.enabled && (src.publishers.isEmpty() || publisherId.isNullOrBlank() || publisherId in src.publishers)
+    }
+
+fun buildSourceUrl(template: String, query: String): String {
+    if (!template.contains("{query}")) return template
+    val encoded = java.net.URLEncoder.encode(query, "UTF-8").replace("+", "%20")
+    return template.replace("{query}", encoded)
+}
+
+private val SEARCH_ALIASES = listOf(
+    Regex("\\bspidey\\b") to "spider man",
+    Regex("\\bspiderman\\b") to "spider man",
+    Regex("\\bxmen\\b") to "x men",
+    Regex("\\bironman\\b") to "iron man",
+    Regex("\\bantman\\b") to "ant man",
+    Regex("\\bwolvie\\b") to "wolverine",
+    Regex("\\bcap\\b") to "captain america",
+    Regex("\\bff\\b") to "fantastic four",
+    Regex("\\bdr\\b") to "doctor",
+    Regex("\\basm\\b") to "amazing spider man",
+)
+
+fun normalizeSearch(input: String?): String {
+    var s = (input ?: "").lowercase()
+        .replace(Regex("['’`]"), "")
+        .replace(Regex("[^a-z0-9]+"), " ")
+        .trim()
+    for ((regex, replacement) in SEARCH_ALIASES) {
+        s = s.replace(regex, replacement)
+    }
+    return s.replace(Regex("\\s+"), " ").trim()
+}
+
+fun buildMilestoneHaystack(item: Milestone, era: Era?, meta: String?): String {
+    val raw = listOf(
+        item.title,
+        item.issues,
+        item.summary,
+        item.skipNote,
+        item.year,
+        item.verdictLabel,
+        item.wiki,
+        era?.title.orEmpty(),
+        era?.years.orEmpty(),
+        meta.orEmpty(),
+    ).joinToString(" ")
+    return normalizeSearch(raw)
+}
+
+fun matchesMilestone(item: Milestone, era: Era?, meta: String?, query: String): Boolean {
+    val norm = normalizeSearch(query)
+    if (norm.isEmpty()) return true
+    val tokens = norm.split(" ").filter { it.isNotEmpty() }
+    val hay = buildMilestoneHaystack(item, era, meta)
+    return tokens.all { hay.contains(it) }
+}
+
+private val RANGE_REGEX = Regex("#(\\d+)\\s*[–-]\\s*(\\d+)")
+private val SINGLE_ISSUE_REGEX = Regex("#\\d+")
+private val YEAR_PAREN_REGEX = Regex("\\((\\d{4})\\)")
+private val SKIP_TAIL_REGEX = Regex("·\\s*(?:Skips?|Optional\\s+Parallel|Optional\\s+Prior|Side\\s+Tracks?):.*$", RegexOption.IGNORE_CASE)
+private val SKIP_PAREN_REGEX = Regex("\\((?:[^)]*\\b(?:Skip|alternate)\\b[^)]*)\\)", RegexOption.IGNORE_CASE)
+private val ISSUE_TOKEN_REGEX = Regex("#(\\d+)(?:\\s*[–-]\\s*(\\d+))?")
+
+private fun expandSeriesAlias(raw: String): String {
+    var s = raw.trim()
+        .replace(Regex("^plus\\s+", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("^\\d+\\s+"), "")
+        .trim()
+    s = s.replace(Regex("^ASM$", RegexOption.IGNORE_CASE), "Amazing Spider-Man")
+    s = s.replace(Regex("^Spec\\.\\s*Spider-Man$", RegexOption.IGNORE_CASE), "Spectacular Spider-Man")
+    s = s.replace(Regex("^AvX:\\s*", RegexOption.IGNORE_CASE), "Avengers vs. X-Men: ")
+    return s.trim()
+}
+
+fun parseMilestoneIssues(issuesStr: String, maxTotal: Int = 60): List<ParsedIssue> {
+    if (issuesStr.isBlank()) return emptyList()
+    var cleaned = issuesStr
+        .replace(SKIP_TAIL_REGEX, "")
+        .replace(SKIP_PAREN_REGEX, "")
+        .trim()
+    // Strip trailing unmatched '(' if any
+    val rawParts = cleaned.split(Regex("[→;·&]|,(?=\\s*(?:Annual\\b|[A-Za-z]))|\\s*,\\s*(?=#)"))
+    val results = mutableListOf<ParsedIssue>()
+    var lastBaseSeries = ""
+    var lastYearHint: String? = null
+
+    for (rawPart in rawParts) {
+        if (results.size >= maxTotal) break
+        val part = rawPart.trim().trimEnd(')', '(').trim()
+        if (part.isEmpty()) continue
+        if (part.contains("One-Shots", ignoreCase = true) || part.contains("Minis", ignoreCase = true)) continue
+
+        val yearMatch = YEAR_PAREN_REGEX.find(part)
+        var yearHint = yearMatch?.groupValues?.get(1)
+        val withoutParens = part.replace(Regex("\\([^)]*\\)"), " ").replace(Regex("\\s+"), " ").trim()
+
+        val firstToken = ISSUE_TOKEN_REGEX.find(withoutParens)
+        if (firstToken == null) {
+            // Standalone title without #number (e.g. "Avengers Finale", "X-Men: Alpha", "Annihilation Prologue")
+            val standalone = expandSeriesAlias(withoutParens)
+            if (standalone.isNotBlank() && !standalone.contains("alternate", ignoreCase = true)) {
+                lastBaseSeries = standalone
+                lastYearHint = yearHint ?: lastYearHint
+            }
+            continue
+        }
+
+        val prefixRaw = withoutParens.substring(0, firstToken.range.first).trim()
+        val isAnnual = prefixRaw.equals("Annual", ignoreCase = true) ||
+            prefixRaw.endsWith(" Annual", ignoreCase = true)
+
+        val seriesName = when {
+            prefixRaw.isEmpty() -> lastBaseSeries
+            prefixRaw.equals("Annual", ignoreCase = true) -> {
+                if (lastBaseSeries.isNotBlank()) "$lastBaseSeries Annual" else "Annual"
+            }
+            else -> {
+                val expanded = expandSeriesAlias(prefixRaw)
+                if (!isAnnual) lastBaseSeries = expanded
+                else lastBaseSeries = expanded.removeSuffix(" Annual").trim()
+                expanded
+            }
+        }
+        if (seriesName.isBlank()) continue
+
+        if (yearHint == null && prefixRaw.isEmpty()) {
+            yearHint = lastYearHint
+        } else if (yearHint != null) {
+            lastYearHint = yearHint
+        } else if (prefixRaw.isNotBlank() && !prefixRaw.equals("Annual", ignoreCase = true)) {
+            lastYearHint = null
+        }
+
+        for (match in ISSUE_TOKEN_REGEX.findAll(withoutParens)) {
+            val start = match.groupValues[1].toIntOrNull() ?: continue
+            val end = match.groupValues[2].toIntOrNull() ?: start
+            if (end < start || end - start > 300) continue
+            for (num in start..end) {
+                if (results.size >= maxTotal) break
+                results.add(
+                    ParsedIssue(
+                        series = seriesName,
+                        yearHint = yearHint,
+                        number = num,
+                        isAnnual = isAnnual,
+                        label = "$seriesName #$num",
+                    ),
+                )
+            }
+        }
+    }
+    return results
+}
+
+fun estimateScope(issues: String): String {
+    var total = 0
+    for (m in RANGE_REGEX.findAll(issues)) {
+        val a = m.groupValues[1].toIntOrNull() ?: continue
+        val b = m.groupValues[2].toIntOrNull() ?: continue
+        if (b >= a && b - a < 400) total += (b - a + 1)
+    }
+    if (total == 0) {
+        val singles = SINGLE_ISSUE_REGEX.findAll(issues).count()
+        total = if (singles > 0) singles else 1
+    }
+    return when {
+        total <= 1 -> "1 issue"
+        total <= 18 -> "~$total issues"
+        total <= 45 -> "~$total-issue run"
+        else -> "Long run"
+    }
+}
+
+fun recommendQuizTrack(exp: String, vibe: String, budget: String): Pair<String, String> {
+    val trackId = when {
+        vibe == "xmen" -> "xmen"
+        vibe == "spidey" -> "spidey"
+        vibe == "cosmic" -> "cosmic"
+        vibe == "current" -> "current"
+        exp == "new" -> "beginner"
+        exp == "all" -> "all"
+        else -> "mcu"
+    }
+    val verdictMode = when (budget) {
+        "quick" -> "must"
+        "core" -> "no-skip"
+        else -> "all"
+    }
+    return trackId to verdictMode
+}
+
+private fun parseLinksObj(o: JSONObject?): Map<String, String> {
+    if (o == null) return emptyMap()
+    return buildMap {
+        val keys = o.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val v = o.optString(k).trim()
+            if (v.isNotBlank()) put(k, v)
+        }
+    }
+}
+
+private fun parseSingleCatalogSection(root: JSONObject): Catalog {
+    val erasJson = root.getJSONArray("eras")
+    val eras = List(erasJson.length()) { i ->
+        val o = erasJson.getJSONObject(i)
+        Era(
+            id = o.getString("id"),
+            num = o.getString("num"),
+            title = o.getString("title"),
+            years = o.getString("years"),
+            overview = o.getString("overview"),
+        )
+    }
+
+    val roadJson = root.getJSONArray("roadmap")
+    val roadmap = List(roadJson.length()) { i ->
+        val o = roadJson.getJSONObject(i)
+        Milestone(
+            id = o.getString("id"),
+            era = o.getString("era"),
+            year = o.getString("year"),
+            title = o.getString("title"),
+            issues = o.getString("issues"),
+            cover = if (o.isNull("cover")) null else o.optString("cover").takeIf { it.isNotBlank() },
+            issueBadge = if (o.isNull("issueBadge")) null else o.optString("issueBadge").takeIf { it.isNotBlank() },
+            wiki = o.getString("wiki"),
+            summary = o.getString("summary"),
+            verdict = o.getString("verdict"),
+            verdictLabel = o.getString("verdictLabel"),
+            skipNote = o.getString("skipNote"),
+            links = parseLinksObj(o.optJSONObject("links")),
+        )
+    }
+
+    val tracksJson = root.getJSONArray("tracks")
+    val tracks = List(tracksJson.length()) { i ->
+        val o = tracksJson.getJSONObject(i)
+        val idsArr = o.optJSONArray("ids")
+        val ids = idsArr?.let { arr ->
+            buildSet {
+                for (j in 0 until arr.length()) add(arr.getString(j))
+            }
+        }
+        Track(
+            id = o.getString("id"),
+            label = o.getString("label"),
+            ids = ids,
+            note = o.getString("note"),
+        )
+    }
+
+    val metaJson = root.optJSONObject("searchMeta")
+    val searchMeta = if (metaJson != null) {
+        buildMap {
+            val keys = metaJson.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                put(k, metaJson.optString(k))
+            }
+        }
+    } else {
+        roadmap.associate { it.id to "${it.title} ${it.issues} ${it.summary}".lowercase() }
+    }
+
+    return Catalog(eras = eras, roadmap = roadmap, tracks = tracks, searchMeta = searchMeta)
+}
+
+fun parseCatalogJson(raw: String): Catalog {
+    val root = JSONObject(raw)
+    val mainCatalog = parseSingleCatalogSection(root)
+
+    val pubs = root.optJSONArray("publishers")?.let { arr ->
+        List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            ComicPublisher(
+                id = o.getString("id"),
+                name = o.getString("name"),
+                shortName = o.getString("shortName"),
+                tagline = o.getString("tagline"),
+                accentHex = o.optLong("accentHex", 0xFFC44545L),
+            )
+        }
+    } ?: emptyList()
+
+    val avatars = root.optJSONArray("avatarPresets")?.let { arr ->
+        List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            AvatarPreset(
+                id = o.getString("id"),
+                label = o.getString("label"),
+                bgHex = o.optLong("bgHex", 0xFF282F3CL),
+                imageUrl = o.optString("imageUrl", ""),
+            )
+        }
+    } ?: emptyList()
+
+    val featured = root.optJSONArray("featuredRuns")?.let { arr ->
+        List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            FeaturedComicRun(
+                id = o.getString("id"),
+                publisherId = o.getString("publisherId"),
+                title = o.getString("title"),
+                year = o.getString("year"),
+                creator = o.getString("creator"),
+                issues = o.getString("issues"),
+                summary = o.getString("summary"),
+                wikiQuery = o.getString("wikiQuery"),
+                dbSource = o.optString("dbSource", "wiki"),
+                coverUrl = if (o.isNull("coverUrl")) null else o.optString("coverUrl").takeIf { it.isNotBlank() },
+                links = parseLinksObj(o.optJSONObject("links")),
+            )
+        }
+    } ?: emptyList()
+
+    val guides = root.optJSONArray("guides")?.let { arr ->
+        List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            ReadingGuide(
+                id = o.getString("id"),
+                publisherId = o.getString("publisherId"),
+                title = o.getString("title"),
+                shortTitle = o.getString("shortTitle"),
+                subtitle = o.getString("subtitle"),
+                catalog = parseSingleCatalogSection(o),
+            )
+        }
+    } ?: emptyList()
+
+    CatalogRegistry.init(pubs, avatars, featured, guides)
+    return mainCatalog
+}
+
+fun loadCatalog(context: Context): Catalog {
+    val raw = context.assets.open("catalog.json").bufferedReader().use { it.readText() }
+    return parseCatalogJson(raw)
+}
+
+class ProgressStore(context: Context) {
+    private val prefs = context.getSharedPreferences("earth616_prefs", Context.MODE_PRIVATE)
+
+    fun loadReadIds(): Set<String> =
+        prefs.getStringSet("read_ids", emptySet())?.toSet() ?: emptySet()
+
+    fun saveReadIds(ids: Set<String>) {
+        prefs.edit().putStringSet("read_ids", ids.toSet()).apply()
+    }
+
+    fun loadBookmarks(): Set<String> =
+        prefs.getStringSet("bookmark_ids", emptySet())?.toSet() ?: emptySet()
+
+    fun saveBookmarks(ids: Set<String>) {
+        prefs.edit().putStringSet("bookmark_ids", ids.toSet()).apply()
+    }
+
+    fun isDarkTheme(): Boolean = prefs.getBoolean("dark_theme", true)
+
+    fun setDarkTheme(dark: Boolean) {
+        prefs.edit().putBoolean("dark_theme", dark).apply()
+    }
+
+    fun loadThemeMode(): String {
+        val saved = prefs.getString("theme_mode", null)
+        if (saved != null) return saved
+        return if (isDarkTheme()) "dark" else "light"
+    }
+
+    fun saveThemeMode(mode: String) {
+        prefs.edit().putString("theme_mode", mode).apply()
+        if (mode == "dark" || mode == "light") {
+            setDarkTheme(mode == "dark")
+        }
+    }
+
+    fun isAmoledDark(): Boolean = prefs.getBoolean("amoled_dark", false)
+
+    fun setAmoledDark(enabled: Boolean) {
+        prefs.edit().putBoolean("amoled_dark", enabled).apply()
+    }
+
+    fun isDynamicColor(): Boolean = prefs.getBoolean("dynamic_color", false)
+
+    fun setDynamicColor(enabled: Boolean) {
+        prefs.edit().putBoolean("dynamic_color", enabled).apply()
+    }
+
+    fun isVolumeKeysEnabled(): Boolean = prefs.getBoolean("volume_keys_enabled", true)
+
+    fun setVolumeKeysEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("volume_keys_enabled", enabled).apply()
+    }
+
+    fun loadCachedSuggestions(): Pair<List<String>, Long> {
+        val raw = prefs.getString("suggested_queries_v1", null) ?: return emptyList<String>() to 0L
+        val ts = prefs.getLong("suggested_queries_ts", 0L)
+        val items = runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i).trim()
+                    if (v.isNotBlank()) add(v)
+                }
+            }
+        }.getOrDefault(emptyList())
+        return items to ts
+    }
+
+    fun saveCachedSuggestions(items: List<String>, fetchedAtMs: Long = System.currentTimeMillis()) {
+        val arr = JSONArray().apply { items.forEach { put(it) } }
+        prefs.edit()
+            .putString("suggested_queries_v1", arr.toString())
+            .putLong("suggested_queries_ts", fetchedAtMs)
+            .apply()
+    }
+
+    fun clearCachedSuggestions() {
+        prefs.edit()
+            .remove("suggested_queries_v1")
+            .remove("suggested_queries_ts")
+            .apply()
+    }
+
+    fun loadRecentSearches(): List<String> {
+        val raw = prefs.getString("recent_searches_v1", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i).trim()
+                    if (v.isNotBlank()) add(v)
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun addRecentSearch(query: String): List<String> {
+        val q = query.trim()
+        if (q.isBlank()) return loadRecentSearches()
+        val updated = (listOf(q) + loadRecentSearches().filterNot { it.equals(q, ignoreCase = true) }).take(8)
+        val arr = JSONArray().apply { updated.forEach { put(it) } }
+        prefs.edit().putString("recent_searches_v1", arr.toString()).apply()
+        return updated
+    }
+
+    fun clearRecentSearches() {
+        prefs.edit().remove("recent_searches_v1").apply()
+    }
+
+    fun loadUserProfile(): UserProfile {
+        val name = prefs.getString("profile_name", null)?.takeIf { it.isNotBlank() } ?: "Reader"
+        val preset = prefs.getString("profile_avatar_preset", null)?.takeIf { it.isNotBlank() } ?: "spidey"
+        val customPath = prefs.getString("profile_custom_avatar_path", null)?.takeIf { it.isNotBlank() }
+        val pubs = prefs.getStringSet("profile_fav_publishers", null)?.toSet()
+            ?.takeIf { it.isNotEmpty() }
+            ?: setOf("marvel", "dc", "dark_horse", "image")
+        val onboarded = prefs.getBoolean("onboarding_completed", false)
+        return UserProfile(
+            displayName = name,
+            avatarPresetId = preset,
+            customAvatarPath = customPath,
+            favoritePublishers = pubs,
+            onboardingCompleted = onboarded,
+        )
+    }
+
+    fun saveUserProfile(profile: UserProfile) {
+        prefs.edit()
+            .putString("profile_name", profile.displayName.trim().ifBlank { "Reader" })
+            .putString("profile_avatar_preset", profile.avatarPresetId)
+            .apply {
+                if (profile.customAvatarPath.isNullOrBlank()) remove("profile_custom_avatar_path")
+                else putString("profile_custom_avatar_path", profile.customAvatarPath)
+            }
+            .putStringSet("profile_fav_publishers", profile.favoritePublishers.toSet())
+            .putBoolean("onboarding_completed", profile.onboardingCompleted)
+            .apply()
+    }
+
+    fun loadA11y(): A11ySettings = A11ySettings(
+        fontScale = prefs.getFloat("a11y_font_scale", 1.0f),
+        highContrast = prefs.getBoolean("a11y_high_contrast", false),
+        dyslexiaSpacing = prefs.getBoolean("a11y_dyslexia", false),
+    )
+
+    fun saveA11y(settings: A11ySettings) {
+        prefs.edit()
+            .putFloat("a11y_font_scale", settings.fontScale)
+            .putBoolean("a11y_high_contrast", settings.highContrast)
+            .putBoolean("a11y_dyslexia", settings.dyslexiaSpacing)
+            .apply()
+    }
+
+    fun loadAccent(): String = prefs.getString("accent_theme", "crimson") ?: "crimson"
+
+    fun saveAccent(accent: String) {
+        prefs.edit().putString("accent_theme", accent).apply()
+    }
+
+    fun isGridDefault(): Boolean = prefs.getBoolean("default_grid_view", true)
+
+    fun setGridDefault(isGrid: Boolean) {
+        prefs.edit().putBoolean("default_grid_view", isGrid).apply()
+    }
+
+    fun loadSources(): List<ComicSource> {
+        val raw = prefs.getString("comic_sources_v1", null)
+        val savedById = mutableMapOf<String, ComicSource>()
+        val customList = mutableListOf<ComicSource>()
+        if (!raw.isNullOrBlank()) {
+            try {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val src = ComicSource(
+                        id = o.optString("id"),
+                        name = o.optString("name"),
+                        urlTemplate = o.optString("urlTemplate"),
+                        isDirectDownload = o.optBoolean("isDirectDownload", false),
+                        enabled = o.optBoolean("enabled", true),
+                        builtIn = o.optBoolean("builtIn", false),
+                    )
+                    if (src.id.isNotBlank() && src.name.isNotBlank() && src.urlTemplate.isNotBlank()) {
+                        if (src.builtIn) savedById[src.id] = src
+                        else customList.add(src)
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        val mergedBuiltIns = BUILT_IN_SOURCES.map { def ->
+            savedById[def.id]?.let { saved -> def.copy(enabled = saved.enabled) } ?: def
+        }
+        return mergedBuiltIns + customList
+    }
+
+    fun saveSources(sources: List<ComicSource>) {
+        val arr = JSONArray()
+        for (s in sources) {
+            arr.put(
+                JSONObject()
+                    .put("id", s.id)
+                    .put("name", s.name)
+                    .put("urlTemplate", s.urlTemplate)
+                    .put("isDirectDownload", s.isDirectDownload)
+                    .put("enabled", s.enabled)
+                    .put("builtIn", s.builtIn),
+            )
+        }
+        prefs.edit().putString("comic_sources_v1", arr.toString()).apply()
+    }
+
+    fun loadDbSources(): List<ComicSource> {
+        val raw = prefs.getString("comic_db_sources_v1", null)
+        val savedById = mutableMapOf<String, Boolean>()
+        if (!raw.isNullOrBlank()) {
+            try {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val id = o.optString("id")
+                    if (id.isNotBlank()) savedById[id] = o.optBoolean("enabled", true)
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return BUILT_IN_DB_SOURCES.map { def ->
+            savedById[def.id]?.let { en -> def.copy(enabled = en) } ?: def
+        }
+    }
+
+    fun saveDbSources(sources: List<ComicSource>) {
+        val arr = JSONArray()
+        for (s in sources) {
+            arr.put(JSONObject().put("id", s.id).put("enabled", s.enabled))
+        }
+        prefs.edit().putString("comic_db_sources_v1", arr.toString()).apply()
+    }
+
+    fun loadLibrary(): List<ComicLibraryEntry> {
+        val raw = prefs.getString("comic_library_v1", null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id")
+                    val title = o.optString("title")
+                    val path = o.optString("filePath")
+                    if (id.isNotBlank() && title.isNotBlank() && path.isNotBlank()) {
+                        add(
+                            ComicLibraryEntry(
+                                id = id,
+                                title = title,
+                                filePath = path,
+                                format = o.optString("format", "CBZ"),
+                                currentPage = o.optInt("currentPage", 0),
+                                totalPages = o.optInt("totalPages", 0),
+                                lastOpenedAt = o.optLong("lastOpenedAt", 0L),
+                                fromFolder = o.optBoolean("fromFolder", false),
+                                folderUri = o.optString("folderUri", "").takeIf { it.isNotBlank() },
+                                originalFileName = o.optString("originalFileName", "").takeIf { it.isNotBlank() },
+                                coverUrl = o.optString("coverUrl", "").takeIf { it.isNotBlank() },
+                                matchedWikiTitle = o.optString("matchedWikiTitle", "").takeIf { it.isNotBlank() },
+                                matchedUrl = o.optString("matchedUrl", "").takeIf { it.isNotBlank() },
+                                matchedMilestoneId = o.optString("matchedMilestoneId", "").takeIf { it.isNotBlank() },
+                                metadataMatched = o.optBoolean("metadataMatched", false),
+                            ),
+                        )
+                    }
+                }
+            }.sortedByDescending { it.lastOpenedAt }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun saveLibrary(entries: List<ComicLibraryEntry>) {
+        val arr = JSONArray()
+        entries.sortedByDescending { it.lastOpenedAt }.forEach { e ->
+            arr.put(
+                JSONObject()
+                    .put("id", e.id)
+                    .put("title", e.title)
+                    .put("filePath", e.filePath)
+                    .put("format", e.format)
+                    .put("currentPage", e.currentPage)
+                    .put("totalPages", e.totalPages)
+                    .put("lastOpenedAt", e.lastOpenedAt)
+                    .put("fromFolder", e.fromFolder)
+                    .put("folderUri", e.folderUri ?: "")
+                    .put("originalFileName", e.originalFileName ?: "")
+                    .put("coverUrl", e.coverUrl ?: "")
+                    .put("matchedWikiTitle", e.matchedWikiTitle ?: "")
+                    .put("matchedUrl", e.matchedUrl ?: "")
+                    .put("matchedMilestoneId", e.matchedMilestoneId ?: "")
+                    .put("metadataMatched", e.metadataMatched),
+            )
+        }
+        prefs.edit().putString("comic_library_v1", arr.toString()).apply()
+    }
+
+    fun loadComicsFolders(): List<LibraryFolder> {
+        val raw = prefs.getString("comics_folders_v1", null)
+        if (!raw.isNullOrBlank()) {
+            return parseLibraryFoldersJson(raw)
+        }
+        val legacyUri = prefs.getString("comics_folder_uri", null)?.takeIf { it.isNotBlank() } ?: return emptyList()
+        val legacyLabel = prefs.getString("comics_folder_label", null)?.takeIf { it.isNotBlank() } ?: "Comics Folder"
+        val migrated = listOf(LibraryFolder(legacyUri, legacyLabel))
+        saveComicsFolders(migrated)
+        return migrated
+    }
+
+    fun saveComicsFolders(folders: List<LibraryFolder>) {
+        val arr = libraryFoldersToJsonArray(folders)
+        prefs.edit()
+            .putString("comics_folders_v1", arr.toString())
+            .remove("comics_folder_uri")
+            .remove("comics_folder_label")
+            .apply()
+    }
+
+    fun loadCustomLists(): List<CustomReadingList> {
+        val raw = prefs.getString("custom_lists_v1", null) ?: return emptyList()
+        return try {
+            parseCustomListsJsonArray(JSONArray(raw))
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun loadSelectedGuideId(): String? = prefs.getString("selected_guide_id", null)?.takeIf { it.isNotBlank() }
+
+    fun saveSelectedGuideId(id: String) {
+        prefs.edit().putString("selected_guide_id", id).apply()
+    }
+
+    fun saveCustomLists(lists: List<CustomReadingList>) {
+        prefs.edit().putString("custom_lists_v1", customListsToJsonArray(lists).toString()).apply()
+    }
+
+    fun exportJson(
+        readIds: Set<String>,
+        bookmarks: Set<String> = emptySet(),
+        sources: List<ComicSource> = emptyList(),
+        customLists: List<CustomReadingList> = emptyList(),
+    ): String {
+        val readArr = JSONArray().apply { readIds.sorted().forEach { put(it) } }
+        val bmArr = JSONArray().apply { bookmarks.sorted().forEach { put(it) } }
+        val customArr = JSONArray()
+        sources.filter { !it.builtIn }.forEach { s ->
+            customArr.put(
+                JSONObject()
+                    .put("id", s.id)
+                    .put("name", s.name)
+                    .put("urlTemplate", s.urlTemplate)
+                    .put("isDirectDownload", s.isDirectDownload)
+                    .put("enabled", s.enabled),
+            )
+        }
+        return JSONObject()
+            .put("readIds", readArr)
+            .put("bookmarks", bmArr)
+            .put("customSources", customArr)
+            .put("customLists", customListsToJsonArray(customLists))
+            .toString(2)
+    }
+
+    data class ImportResult(
+        val readIds: Set<String>,
+        val bookmarks: Set<String>?,
+        val customSources: List<ComicSource>?,
+        val customLists: List<CustomReadingList>?,
+    )
+
+    fun importJson(raw: String): ImportResult? {
+        return try {
+            val trimmed = raw.trim()
+            if (trimmed.startsWith("[")) {
+                val arr = JSONArray(trimmed)
+                val reads = buildSet {
+                    for (i in 0 until arr.length()) {
+                        val v = arr.optString(i)
+                        if (v.isNotBlank()) add(v)
+                    }
+                }
+                return ImportResult(reads, null, null, null)
+            }
+            val obj = JSONObject(trimmed)
+            val readArr = obj.optJSONArray("readIds") ?: return null
+            val reads = buildSet {
+                for (i in 0 until readArr.length()) {
+                    val v = readArr.optString(i)
+                    if (v.isNotBlank()) add(v)
+                }
+            }
+            val bmArr = obj.optJSONArray("bookmarks")
+            val bms = bmArr?.let { arr ->
+                buildSet {
+                    for (i in 0 until arr.length()) {
+                        val v = arr.optString(i)
+                        if (v.isNotBlank()) add(v)
+                    }
+                }
+            }
+            val srcArr = obj.optJSONArray("customSources")
+            val custom = srcArr?.let { arr ->
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val name = o.optString("name").trim()
+                        val tmpl = o.optString("urlTemplate").trim()
+                        if (name.isNotBlank() && tmpl.isNotBlank()) {
+                            add(
+                                ComicSource(
+                                    id = o.optString("id").ifBlank { "custom_${System.currentTimeMillis()}_$i" },
+                                    name = name,
+                                    urlTemplate = tmpl,
+                                    isDirectDownload = o.optBoolean("isDirectDownload", false),
+                                    enabled = o.optBoolean("enabled", true),
+                                    builtIn = false,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+            val listsArr = obj.optJSONArray("customLists")
+            val lists = listsArr?.let { parseCustomListsJsonArray(it) }
+            ImportResult(reads, bms, custom, lists)
+        } catch (_: Exception) {
+            null
+        }
+    }
+}
+
+private val coverCache = ConcurrentHashMap<String, ImageBitmap>()
+
+fun decodeBase64Cover(id: String, dataUri: String?): ImageBitmap? {
+    if (dataUri.isNullOrBlank()) return null
+    coverCache[id]?.let { return it }
+    return try {
+        val commaIdx = dataUri.indexOf(',')
+        val b64 = if (commaIdx >= 0) dataUri.substring(commaIdx + 1) else dataUri
+        val bytes = Base64.decode(b64, Base64.DEFAULT)
+        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+        val img = bmp.asImageBitmap()
+        coverCache[id] = img
+        img
+    } catch (_: Exception) {
+        null
+    }
+}

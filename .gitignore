@@ -1,0 +1,17 @@
+# Android / Gradle build outputs
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+*.iml
+
+# Signing secrets (never commit)
+android/keystore.properties
+android/*.jks
+*.keystore
+
+# Node / OS
+node_modules/
+.DS_Store
+Thumbs.db

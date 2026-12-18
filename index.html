@@ -1,0 +1,698 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Panel — Comic Book Home, Guides &amp; Reader</title>
+  <link rel="icon" type="image/png" href="favicon.png" />
+  <link rel="apple-touch-icon" href="favicon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script>
+    (function () {
+      try {
+        var root = document.documentElement;
+        var mode = localStorage.getItem('panel_theme_mode_v1') || localStorage.getItem('marvel_roadmap_theme_v1') || 'dark';
+        var isLight = mode === 'light' || (mode === 'system' && window.matchMedia && !window.matchMedia('(prefers-color-scheme: dark)').matches);
+        if (isLight) root.setAttribute('data-theme', 'light');
+        if (!isLight && localStorage.getItem('panel_amoled_v1') === 'true') root.setAttribute('data-amoled', 'true');
+        var accent = localStorage.getItem('marvel_roadmap_accent_v1');
+        if (accent && accent !== 'crimson') root.setAttribute('data-accent', accent);
+        var a11y = JSON.parse(localStorage.getItem('marvel_roadmap_a11y_v1') || '{}');
+        if (a11y.fontScale && a11y.fontScale !== 'md') root.setAttribute('data-font', a11y.fontScale);
+        if (a11y.highContrast) root.setAttribute('data-contrast', 'high');
+        if (a11y.dyslexia) root.setAttribute('data-reading', 'spaced');
+        if (a11y.reduceMotion) root.setAttribute('data-motion', 'reduced');
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <a href="#top" class="skip-link">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="#top" class="brand" id="brand-home">
+        <img src="favicon.png" alt="" width="26" height="26" style="border-radius: 7px; display: block;" aria-hidden="true" />
+        <span class="brand-text">
+          <span class="brand-title">Panel</span>
+        </span>
+      </a>
+
+      <nav class="main-nav" role="tablist" aria-label="Primary sections">
+        <button id="btn-tab-home" type="button" role="tab" aria-selected="true" class="tab-btn is-active">Home</button>
+        <button id="btn-tab-releases" type="button" role="tab" aria-selected="false" class="tab-btn">Releases</button>
+        <button id="btn-tab-live" type="button" role="tab" aria-selected="false" class="tab-btn">Search</button>
+        <button id="btn-tab-roadmap" type="button" role="tab" aria-selected="false" class="tab-btn">Guide</button>
+        <button id="btn-tab-reader" type="button" role="tab" aria-selected="false" class="tab-btn">Library</button>
+      </nav>
+
+      <div class="header-actions">
+        <button id="btn-theme-toggle" type="button" class="icon-btn" aria-label="Toggle light or dark theme" title="Toggle theme"></button>
+        <button id="btn-open-settings" type="button" class="header-pfp-btn" aria-label="Open Profile &amp; Settings" title="Profile &amp; Settings">
+          <img id="header-pfp-img" src="" alt="Profile" referrerpolicy="no-referrer" />
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top" class="container">
+
+    <!-- VIEW 0: COMIC HOME -->
+    <section id="view-home" class="home-wrap">
+      <div class="home-greeting-row">
+        <h1 id="home-greeting" class="home-greeting">Good evening, Reader</h1>
+        <div id="home-pub-chips" class="home-pub-chips" role="group" aria-label="Filter by comic publisher"></div>
+      </div>
+
+      <div id="home-hero-slot"></div>
+      <div id="home-continue-slot" class="hidden"></div>
+      <div id="home-featured-slot"></div>
+      <div id="home-publishers-slot"></div>
+      <div id="home-dc-slot"></div>
+      <div id="home-indie-slot"></div>
+      <div id="home-guide-slot"></div>
+    </section>
+
+    <!-- VIEW 1: ROADMAP GUIDE -->
+    <div id="view-roadmap" class="hidden">
+      <div id="guide-switcher" class="home-pub-chips" style="margin-bottom:14px;" aria-label="Reading Guides"></div>
+      <!-- Guide Hero -->
+      <section class="hero" aria-label="Guide Overview">
+        <div class="hero-grid">
+          <div class="hero-copy">
+            <h1 id="guide-hero-title" class="hero-title">Reading Roadmap</h1>
+            <p id="guide-hero-lead" class="hero-lead">
+              ~30,000 Earth-616 issues distilled into 41 essential stops—with clear starter tracks, zero-spoiler skip notes, and live release tracking.
+            </p>
+
+            <div class="hero-cta-row">
+              <button id="btn-next-unread" type="button" class="btn-cta">
+                <span>Continue Reading</span>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+              </button>
+              <button id="btn-open-quiz" type="button" class="btn-subtle">Find My Starting Point</button>
+              <a href="#tracks-section" id="btn-explore-tracks" class="btn-subtle">Tracks</a>
+            </div>
+
+            <div class="hero-progress" aria-label="Reading progress">
+              <div class="progress-head">
+                <span class="progress-meta"><strong id="stat-total">0 / 41</strong> read · <strong id="stat-must">0 / 26</strong> must-reads · <strong id="stat-saved">0</strong> saved</span>
+                <span id="stat-percent" class="progress-pct">0%</span>
+              </div>
+              <div class="progress-track"><div id="progress-bar" class="progress-fill"></div></div>
+            </div>
+          </div>
+
+          <div class="hero-showcase" id="hero-mosaic" aria-label="Iconic Marvel covers"></div>
+        </div>
+      </section>
+
+      <!-- Starter Tracks -->
+      <section id="tracks-section" class="tracks-section" aria-label="Starter reading tracks">
+        <div class="section-top">
+          <h2 class="section-label">Where Should You Start?</h2>
+          <span class="section-hint">Pick a track to filter the timeline to your goal</span>
+        </div>
+        <div id="tracks-bar" class="tracks-shelf"></div>
+        <div id="track-banner" class="track-banner hidden"></div>
+      </section>
+
+      <!-- Unified Command & Filter Bar -->
+      <section class="command-bar" aria-label="Search and filters">
+        <div class="command-row">
+          <div class="search-field">
+            <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <label for="search-input" class="sr-only">Search roadmap milestones</label>
+            <input id="search-input" type="text" class="search-input" placeholder="Search roadmap milestones" />
+            <button id="btn-clear-search" type="button" class="search-clear hidden" aria-label="Clear search">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </div>
+
+          <div class="verdict-pills" id="verdict-pills" role="group" aria-label="Filter by reading verdict">
+            <button type="button" data-verdict="all" class="pill-btn is-active">All</button>
+            <button type="button" data-verdict="must" class="pill-btn">Must Read</button>
+            <button type="button" data-verdict="rec" class="pill-btn">Recommended</button>
+            <button type="button" data-verdict="no-skip" class="pill-btn">Hide Skips</button>
+          </div>
+
+          <div class="command-right">
+            <select id="status-select" aria-label="Filter by reading status" class="select-pill">
+              <option value="all">All Status</option>
+              <option value="unread">Unread Only</option>
+              <option value="done">Completed</option>
+              <option value="saved">Saved / Read Later</option>
+            </select>
+
+            <select id="era-select" aria-label="Filter by era" class="select-pill">
+              <option value="all">All 10 Eras</option>
+            </select>
+
+            <div class="view-toggle" role="group" aria-label="Layout mode">
+              <button type="button" data-view="timeline" class="view-btn is-active" title="Timeline view" aria-label="Timeline view">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
+              </button>
+              <button type="button" data-view="shelf" class="view-btn" title="Cover shelf view" aria-label="Cover shelf view">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+              </button>
+            </div>
+
+            <button id="btn-clear-filters" type="button" class="reset-link hidden">Reset</button>
+          </div>
+        </div>
+
+        <div class="status-row">
+          <div id="filter-status" class="filter-status" role="status" aria-live="polite">Showing 41 milestones across 10 eras</div>
+          <nav id="era-rail" class="era-rail" aria-label="Jump to era"></nav>
+        </div>
+      </section>
+
+      <div id="roadmap-container" class="roadmap-container"></div>
+    </div>
+
+    <!-- VIEW 2: LIVE NEW RELEASES -->
+    <section id="view-releases" class="hidden">
+      <div class="subpage-head">
+        <div>
+          <div class="hero-kicker">Marvel Database Live Feed</div>
+          <h2 id="rel-heading" class="subpage-title">December 2026 Pull List</h2>
+          <p class="subpage-desc">Every new single issue, trade paperback, and omnibus pulled live by cover date.</p>
+        </div>
+
+        <div class="rel-controls">
+          <div class="stepper-group">
+            <button id="btn-rel-prev" type="button" class="step-btn" aria-label="Previous month">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+            </button>
+            <select id="rel-month" aria-label="Release month" class="select-pill"></select>
+            <select id="rel-year" aria-label="Release year" class="select-pill"></select>
+            <button id="btn-rel-next" type="button" class="step-btn" aria-label="Next month">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+            </button>
+          </div>
+
+          <div class="verdict-pills" id="rel-format-pills" role="group" aria-label="Filter release format">
+            <button type="button" data-rel-fmt="all" class="pill-btn is-active">All</button>
+            <button type="button" data-rel-fmt="single" class="pill-btn">Singles</button>
+            <button type="button" data-rel-fmt="collection" class="pill-btn">Collections</button>
+          </div>
+
+          <div class="search-field rel-search">
+            <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input id="rel-filter" type="text" class="search-input" placeholder="Filter this month's releases" aria-label="Filter monthly releases" />
+          </div>
+        </div>
+      </div>
+
+      <div id="rel-status" class="filter-status" style="margin-bottom: 16px;"></div>
+      <div id="releases-grid" class="releases-grid"></div>
+      <div id="rel-more-wrap" class="more-wrap hidden">
+        <button id="btn-rel-more" type="button" class="btn-cta">Load More Releases</button>
+      </div>
+    </section>
+
+    <!-- VIEW 3: LIVE SEARCH -->
+    <section id="view-live" class="hidden">
+      <div class="subpage-head">
+        <div>
+          <h2 class="subpage-title">Search</h2>
+          <p class="subpage-desc">Search Marvel DB, DC DB, or Wikipedia for single issues, characters, and storylines.</p>
+        </div>
+
+        <form id="live-search-form" class="live-form">
+          <div class="search-field" style="flex: 1 1 260px;">
+            <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input id="live-query-input" type="text" class="search-input" placeholder="Search issues, characters, or events" />
+          </div>
+          <div class="view-toggle" role="group" aria-label="Live lookup source">
+            <button type="button" data-source="fandom" class="pill-btn is-active">Marvel DB</button>
+            <button type="button" data-source="dc" class="pill-btn">DC DB</button>
+            <button type="button" data-source="image" class="pill-btn">Image</button>
+            <button type="button" data-source="wiki" class="pill-btn">Wikipedia</button>
+          </div>
+          <button type="submit" class="btn-cta">Search</button>
+        </form>
+
+        <div class="quick-chips">
+          <span class="chip-label">Suggested:</span>
+          <div id="suggested-chips" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+        </div>
+      </div>
+
+      <div id="recent-searches-wrap" class="hidden" style="margin-bottom: 18px;"></div>
+      <div id="live-results" class="lookup-grid"></div>
+      <div id="explore-runs-wrap" style="margin-top: 16px;"></div>
+    </section>
+
+    <!-- VIEW 3B: LIBRARY & BUILT-IN COMIC READER -->
+    <section id="view-reader" class="hidden">
+      <div class="subpage-head">
+        <div>
+          <div class="hero-kicker">Offline Comic Library &amp; Lists</div>
+          <h2 class="subpage-title">Library &amp; Reading Lists</h2>
+          <p class="subpage-desc">Select your comics folder to scan <code>.cbz</code>, <code>.zip</code>, and <code>.pdf</code> files, read offline, and organize curated or custom reading lists.</p>
+        </div>
+        <div class="library-subtabs" id="library-subtabs" role="tablist" aria-label="Library sections">
+          <button type="button" data-lib-tab="comics" class="pill-btn is-active">My Comics</button>
+          <button type="button" data-lib-tab="lists" class="pill-btn">Reading Lists</button>
+        </div>
+      </div>
+
+      <div id="reader-comics-pane">
+        <div class="folder-bar">
+          <div>
+            <div class="sources-action-title">Selected Comics Folder</div>
+            <div id="reader-folder-label" class="folder-bar-label">No folder selected — showing opened files</div>
+          </div>
+          <div class="folder-bar-actions">
+            <input id="reader-folder-input" type="file" webkitdirectory directory multiple class="sr-only" />
+            <button id="btn-pick-folder" type="button" class="btn-cta">Select Comics Folder</button>
+            <button id="btn-clear-folder" type="button" class="btn-subtle hidden">Clear</button>
+          </div>
+        </div>
+
+        <input id="reader-file-input" type="file" accept=".cbz,.zip,.pdf,image/*" multiple class="sr-only" />
+        <div id="reader-dropzone" class="reader-dropzone" tabindex="0" role="button" aria-label="Open comic files">
+          <div class="reader-drop-title">Drop <code>.cbz</code>, <code>.zip</code>, <code>.pdf</code> or Comic Images Here</div>
+          <div class="reader-drop-sub">Or click to browse single files from your device</div>
+        </div>
+        <div id="reader-status" class="filter-status" style="margin: 12px 0;"></div>
+
+        <div class="command-bar" style="margin-top: 16px;">
+          <div class="command-row">
+            <div class="search-field">
+              <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input id="reader-search-input" type="text" class="search-input" placeholder="Search your library" aria-label="Search your comics" />
+            </div>
+            <div class="verdict-pills" id="reader-status-pills" role="group" aria-label="Comic status filter">
+              <button type="button" data-lib-status="all" class="pill-btn is-active">All</button>
+              <button type="button" data-lib-status="reading" class="pill-btn">Reading</button>
+              <button type="button" data-lib-status="unread" class="pill-btn">Unread</button>
+              <button type="button" data-lib-status="finished" class="pill-btn">Finished</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="reader-history-list" class="reader-lib-list"></div>
+      </div>
+
+      <div id="reader-lists-pane" class="hidden">
+        <div class="settings-card" style="margin-bottom: 20px;">
+          <div class="settings-card-head">
+            <span class="settings-kicker">Custom Lists</span>
+            <h3>Create Reading List</h3>
+          </div>
+          <form id="create-list-form" class="add-source-form">
+            <div class="add-source-fields">
+              <input id="new-list-name" type="text" class="search-input" placeholder="List name (e.g. Weekend Spider-Man)" required />
+              <input id="new-list-note" type="text" class="search-input" placeholder="Optional note..." />
+            </div>
+            <div class="add-source-actions">
+              <span class="a11y-desc">Add Guide milestones or your local comic files into custom lists.</span>
+              <button type="submit" class="btn-cta">+ Create List</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="section-top">
+          <h3 class="section-label">Your Custom Lists</h3>
+        </div>
+        <div id="custom-lists-container" class="lists-stack" style="margin-bottom: 28px;"></div>
+
+        <div class="section-top">
+          <h3 class="section-label">Curated Reading Lists</h3>
+          <span class="section-hint">Official tracks from the Earth-616 Guide</span>
+        </div>
+        <div id="curated-lists-container" class="lists-stack"></div>
+      </div>
+    </section>
+
+    <!-- VIEW 4: SETTINGS (Hub + Subpages) -->
+    <section id="view-settings" class="hidden">
+      <div class="settings-subpage-bar">
+        <button id="btn-settings-back" type="button" class="icon-btn" aria-label="Back">←</button>
+        <h2 id="settings-page-title" class="subpage-title" style="margin:0;">Settings</h2>
+      </div>
+
+      <!-- Settings Hub -->
+      <div id="settings-hub" class="settings-hub-list">
+        <button type="button" data-settings-nav="profile" class="settings-hub-tile is-single">
+          <img id="settings-hub-avatar" class="settings-hub-avatar" src="" alt="" referrerpolicy="no-referrer" />
+          <div class="settings-hub-text">
+            <div id="settings-hub-name" class="settings-hub-title">Reader</div>
+            <div id="settings-hub-pub-sub" class="settings-hub-sub">Edit profile, character avatar &amp; favorite publishers</div>
+          </div>
+          <span>›</span>
+        </button>
+
+        <button type="button" data-settings-nav="appearance" class="settings-hub-tile is-top">
+          <span class="settings-hub-icon">🎨</span>
+          <div class="settings-hub-text">
+            <div class="settings-hub-title">Appearance</div>
+            <div id="settings-hub-app-sub" class="settings-hub-sub">Theme mode, AMOLED black, accent palette, layout</div>
+          </div>
+          <span>›</span>
+        </button>
+
+        <button type="button" data-settings-nav="reading" class="settings-hub-tile">
+          <span class="settings-hub-icon">Aa</span>
+          <div class="settings-hub-text">
+            <div class="settings-hub-title">Reading &amp; Accessibility</div>
+            <div id="settings-hub-read-sub" class="settings-hub-sub">Text size, high contrast, readable spacing, motion</div>
+          </div>
+          <span>›</span>
+        </button>
+
+        <button type="button" data-settings-nav="sources" class="settings-hub-tile">
+          <span class="settings-hub-icon">🌐</span>
+          <div class="settings-hub-text">
+            <div class="settings-hub-title">Sources &amp; Databases</div>
+            <div class="settings-hub-sub">Comic download links, Marvel DB, DC DB, Wikipedia, GCD</div>
+          </div>
+          <span>›</span>
+        </button>
+
+        <button type="button" data-settings-nav="data" class="settings-hub-tile is-bottom">
+          <span class="settings-hub-icon">⇄</span>
+          <div class="settings-hub-text">
+            <div class="settings-hub-title">Data &amp; Sync</div>
+            <div class="settings-hub-sub">Export/import JSON backup, clear cache &amp; progress</div>
+          </div>
+          <span>›</span>
+        </button>
+      </div>
+
+      <!-- Subpage: Profile -->
+      <div id="settings-pane-profile" class="settings-grid hidden">
+        <section class="settings-card settings-card-wide">
+          <div class="settings-card-head">
+            <h3>Profile &amp; Avatar</h3>
+          </div>
+          <div class="a11y-stack">
+            <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
+              <img id="settings-profile-avatar" class="settings-hub-avatar" style="width:68px;height:68px;" src="" alt="" referrerpolicy="no-referrer" />
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <input id="profile-avatar-upload" type="file" accept="image/*" class="sr-only" />
+                <button id="btn-upload-avatar" type="button" class="btn-subtle">Upload Photo</button>
+                <button id="btn-remove-avatar" type="button" class="btn-subtle hidden">Use Character</button>
+              </div>
+            </div>
+            <div class="search-field" style="flex:none;">
+              <input id="profile-name-input" type="text" class="search-input" style="padding-left:14px;" placeholder="Enter your display name" />
+            </div>
+            <div>
+              <div class="a11y-label" style="margin-bottom:8px;">Character Avatars</div>
+              <div id="settings-avatar-grid" class="avatar-grid"></div>
+            </div>
+            <div>
+              <div class="a11y-label" style="margin-bottom:8px;">Favorite Publishers</div>
+              <div id="settings-fav-pubs" class="pub-select-grid"></div>
+            </div>
+            <div>
+              <button id="btn-replay-onboarding" type="button" class="btn-subtle">Replay Welcome Setup</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Subpage: Appearance -->
+      <div id="settings-pane-appearance" class="settings-grid hidden">
+        <section class="settings-card settings-card-wide">
+          <div class="settings-card-head">
+            <h3>Theme &amp; Layout</h3>
+          </div>
+          <div class="a11y-stack">
+            <div class="a11y-row">
+              <div>
+                <div class="a11y-label">Theme Mode</div>
+                <div class="a11y-desc">Match system setting or force light/dark.</div>
+              </div>
+              <div class="verdict-pills" id="settings-theme-pills" role="group" aria-label="Theme mode">
+                <button type="button" data-theme-choice="system" class="pill-btn">System</button>
+                <button type="button" data-theme-choice="light" class="pill-btn">Light</button>
+                <button type="button" data-theme-choice="dark" class="pill-btn is-active">Dark</button>
+              </div>
+            </div>
+            <label class="a11y-toggle-row">
+              <div>
+                <div class="a11y-label">AMOLED Pure Black</div>
+                <div class="a11y-desc">True #000000 background when dark mode is active.</div>
+              </div>
+              <input id="settings-amoled-check" type="checkbox" class="a11y-check" />
+            </label>
+            <div class="a11y-row">
+              <div>
+                <div class="a11y-label">Accent Palette</div>
+                <div class="a11y-desc">Choose highlight color across cards and controls.</div>
+              </div>
+              <div class="accent-swatches" id="settings-accent-swatches" role="group" aria-label="Accent color">
+                <button type="button" data-accent-choice="crimson" class="swatch-btn is-active"><span class="swatch-dot" style="background:#d96b6b;"></span>Crimson</button>
+                <button type="button" data-accent-choice="gold" class="swatch-btn"><span class="swatch-dot" style="background:#dfb87a;"></span>Gold</button>
+                <button type="button" data-accent-choice="cosmic" class="swatch-btn"><span class="swatch-dot" style="background:#8fb8de;"></span>Cosmic</button>
+                <button type="button" data-accent-choice="emerald" class="swatch-btn"><span class="swatch-dot" style="background:#86c5a6;"></span>Emerald</button>
+                <button type="button" data-accent-choice="violet" class="swatch-btn"><span class="swatch-dot" style="background:#baa6de;"></span>Violet</button>
+              </div>
+            </div>
+            <div class="a11y-row">
+              <div>
+                <div class="a11y-label">Default Guide View</div>
+                <div class="a11y-desc">Choose Timeline list or Poster Shelf grid on startup.</div>
+              </div>
+              <div class="verdict-pills" id="settings-view-pills" role="group" aria-label="Default guide view">
+                <button type="button" data-default-view="timeline" class="pill-btn is-active">Timeline</button>
+                <button type="button" data-default-view="shelf" class="pill-btn">Poster Shelf</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Subpage: Reading & Accessibility -->
+      <div id="settings-pane-reading" class="settings-grid hidden">
+        <section class="settings-card settings-card-wide">
+          <div class="settings-card-head">
+            <h3>Reading &amp; Display</h3>
+          </div>
+          <div class="a11y-stack">
+            <div class="a11y-row">
+              <div>
+                <div class="a11y-label">Text Size</div>
+                <div class="a11y-desc">Scale typography across all views.</div>
+              </div>
+              <div class="verdict-pills" id="a11y-font-pills" role="group" aria-label="Text size">
+                <button type="button" data-font-size="md" class="pill-btn is-active">100%</button>
+                <button type="button" data-font-size="lg" class="pill-btn">115%</button>
+                <button type="button" data-font-size="xl" class="pill-btn">130%</button>
+              </div>
+            </div>
+            <label class="a11y-toggle-row">
+              <div>
+                <div class="a11y-label">High Contrast Mode</div>
+                <div class="a11y-desc">Stronger borders and WCAG AAA text contrast.</div>
+              </div>
+              <input id="a11y-high-contrast" type="checkbox" class="a11y-check" />
+            </label>
+            <label class="a11y-toggle-row">
+              <div>
+                <div class="a11y-label">Readable / Dyslexia-Friendly Spacing</div>
+                <div class="a11y-desc">Wider letter/word spacing and taller line height.</div>
+              </div>
+              <input id="a11y-dyslexia" type="checkbox" class="a11y-check" />
+            </label>
+            <label class="a11y-toggle-row">
+              <div>
+                <div class="a11y-label">Reduce Motion</div>
+                <div class="a11y-desc">Disable hover lifts, smooth scrolling, and transitions.</div>
+              </div>
+              <input id="a11y-reduce-motion" type="checkbox" class="a11y-check" />
+            </label>
+            <div class="a11y-shortcuts">
+              <strong>Shortcuts:</strong> <kbd>/</kbd> Search · <kbd>1</kbd> Home · <kbd>2</kbd> Releases · <kbd>3</kbd> Search · <kbd>4</kbd> Guide · <kbd>5</kbd> Library · <kbd>Esc</kbd> Close
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Subpage: Sources & Databases -->
+      <div id="settings-pane-sources" class="settings-grid hidden">
+        <section class="settings-card settings-card-wide">
+          <div class="settings-card-head">
+            <h3>Comic Download Sources</h3>
+            <p class="a11y-desc">Manage comic download links and add custom URL templates (optional <code>{query}</code>).</p>
+          </div>
+
+          <div id="sources-list" class="sources-list"></div>
+
+          <form id="add-source-form" class="add-source-form">
+            <div class="add-source-fields">
+              <input id="source-name-input" type="text" class="search-input" placeholder="Enter source name" required />
+              <input id="source-url-input" type="url" class="search-input" placeholder="https://example.com/search?q={query}" required />
+            </div>
+            <div class="add-source-actions">
+              <label class="inline-check-label">
+                <input id="source-direct-check" type="checkbox" class="a11y-check" />
+                <span>Direct file download (CBZ/CBR/PDF)</span>
+              </label>
+              <button type="submit" class="btn-cta">+ Add Source</button>
+            </div>
+          </form>
+        </section>
+
+        <section class="settings-card settings-card-wide">
+          <div class="settings-card-head">
+            <h3>Database &amp; Reference Links</h3>
+            <p class="a11y-desc">Includes Marvel DB, DC DB, Wikipedia, Open Library, and Grand Comics Database.</p>
+          </div>
+          <div id="db-sources-list" class="sources-list"></div>
+        </section>
+      </div>
+
+      <!-- Subpage: Data & Sync -->
+      <div id="settings-pane-data" class="settings-grid hidden">
+        <section class="settings-card settings-card-wide">
+          <div class="settings-card-head">
+            <h3>Progress Sync &amp; Cache</h3>
+            <p class="a11y-desc">Export or import read checkmarks, bookmarks, and custom sources in JSON format shared with the Android app.</p>
+          </div>
+          <textarea id="export-textarea" class="modal-textarea" aria-label="Progress JSON"></textarea>
+          <div class="modal-footer">
+            <div class="modal-btn-group">
+              <button id="btn-copy-json" type="button" class="btn-cta">Copy JSON</button>
+              <button id="btn-import-json" type="button" class="btn-subtle">Import JSON</button>
+              <button id="btn-clear-cache" type="button" class="btn-subtle">Clear Cache</button>
+            </div>
+            <button id="btn-reset-progress" type="button" class="btn-danger">Clear Progress</button>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- Onboarding Modal -->
+    <div id="onboarding-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Welcome setup">
+      <div class="modal-dialog onboarding-dialog">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <button id="btn-onb-back" type="button" class="icon-btn">←</button>
+          <div id="onb-dots" class="onboarding-steps"></div>
+          <button id="btn-onb-skip" type="button" class="btn-subtle" style="min-height:32px;padding:4px 12px;">Skip</button>
+        </div>
+        <div id="onb-body" style="display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center;"></div>
+        <div style="margin-top:18px;">
+          <button id="btn-onb-next" type="button" class="btn-cta" style="width:100%;">Get Started</button>
+        </div>
+      </div>
+    </div>
+
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">Panel · Marvel Comics Reading Guide &amp; Live Tracker</div>
+      <div class="footer-links">
+        <a href="https://marvelguides.com/comics-introduction" target="_blank" rel="noopener noreferrer">Marvel Guides ↗</a>
+        <a href="https://cmro.travis-starnes.com/" target="_blank" rel="noopener noreferrer">CMRO (~49k Issues) ↗</a>
+        <a href="https://www.comicbookherald.com/the-complete-marvel-reading-order-guide/" target="_blank" rel="noopener noreferrer">Comic Book Herald ↗</a>
+        <a href="https://www.continuityguide.net/" target="_blank" rel="noopener noreferrer">Continuity Guide ↗</a>
+        <a href="https://www.marvel.com/unlimited" target="_blank" rel="noopener noreferrer">Marvel Unlimited ↗</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Detail & Live Wiki Modal -->
+  <div id="wiki-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-dialog modal-dialog-detail">
+      <div id="modal-hero-backdrop" class="modal-hero-backdrop" aria-hidden="true"></div>
+      <div class="modal-head modal-head-over">
+        <div style="min-width:0;">
+          <div id="modal-back-wrap" class="hidden" style="margin-bottom:8px;">
+            <button id="btn-modal-back" type="button" class="tool-btn">← Back to Milestone</button>
+          </div>
+          <p id="modal-era" class="hero-kicker" style="margin-bottom: 4px;"></p>
+          <h3 id="modal-title" class="modal-title"></h3>
+        </div>
+        <button id="btn-close-wiki-modal" type="button" class="icon-btn" aria-label="Close modal">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Find My Starting Point Quiz Modal -->
+  <div id="quiz-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="quiz-modal-title">
+    <div class="modal-dialog is-narrow">
+      <div class="modal-head">
+        <div>
+          <p class="hero-kicker" style="margin-bottom: 4px;">Personalized Guide</p>
+          <h3 id="quiz-modal-title" class="modal-title">Find Your Starting Point</h3>
+        </div>
+        <button id="btn-close-quiz-modal" type="button" class="icon-btn" aria-label="Close quiz">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div id="quiz-body"></div>
+    </div>
+  </div>
+
+  <!-- Full-Screen Comic Reader Overlay -->
+  <div id="comic-reader-overlay" class="reader-overlay hidden" role="dialog" aria-modal="true" aria-label="Comic reader">
+    <div id="reader-dim-layer" class="reader-dim-layer" aria-hidden="true"></div>
+    <header class="reader-topbar">
+      <div class="reader-top-left">
+        <button id="btn-reader-close" type="button" class="icon-btn">✕ Close</button>
+        <div>
+          <div id="reader-doc-title" class="reader-doc-title">Comic</div>
+          <div id="reader-page-info" class="reader-page-info">Page 1 / 1</div>
+        </div>
+      </div>
+      <div id="reader-image-controls" class="reader-top-controls">
+        <select id="reader-mode-select" class="select-pill" aria-label="Reading mode">
+          <option value="ltr">Single (LTR)</option>
+          <option value="rtl">Manga (RTL)</option>
+          <option value="double">Double Page</option>
+          <option value="vertical">Webtoon Scroll</option>
+        </select>
+        <select id="reader-fit-select" class="select-pill" aria-label="Fit mode">
+          <option value="fit-screen">Fit Screen</option>
+          <option value="fit-width">Fit Width</option>
+          <option value="original">Original</option>
+        </select>
+        <select id="reader-bg-select" class="select-pill" aria-label="Background theme">
+          <option value="black">Black</option>
+          <option value="charcoal">Charcoal</option>
+          <option value="paper">Paper</option>
+        </select>
+        <div class="reader-zoom-group">
+          <button id="btn-reader-zoom-out" type="button" class="icon-btn" aria-label="Zoom out">−</button>
+          <button id="btn-reader-zoom-reset" type="button" class="icon-btn" aria-label="Reset zoom"><span id="reader-zoom-label">100%</span></button>
+          <button id="btn-reader-zoom-in" type="button" class="icon-btn" aria-label="Zoom in">+</button>
+        </div>
+        <label class="reader-dim-wrap" title="Dim filter">
+          <span>Dim</span>
+          <input id="reader-dim-slider" type="range" min="0" max="0.7" step="0.05" value="0" />
+        </label>
+        <button id="btn-reader-thumbs" type="button" class="icon-btn">Pages</button>
+        <button id="btn-reader-fullscreen" type="button" class="icon-btn">⛶</button>
+      </div>
+    </header>
+
+    <div id="reader-stage" class="reader-stage"></div>
+
+    <div id="reader-thumbs-bar" class="reader-thumbs-bar hidden"></div>
+
+    <footer class="reader-bottombar">
+      <button id="btn-reader-prev" type="button" class="icon-btn">← Prev</button>
+      <input id="reader-scrubber" type="range" min="0" max="0" value="0" class="reader-scrubber" aria-label="Page scrubber" />
+      <button id="btn-reader-next" type="button" class="icon-btn">Next →</button>
+    </footer>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="data/catalog.js"></script>
+  <script src="reader.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

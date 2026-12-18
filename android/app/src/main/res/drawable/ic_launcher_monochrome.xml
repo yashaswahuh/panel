@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Asymmetric 3-panel comic page monochrome mark -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M36,28 L72,28 L72,44 L36,54 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M36,57 L50,53 L56,80 L36,80 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M53,52 L72,47 L72,80 L59,80 Z" />
+</vector>

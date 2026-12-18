@@ -1,0 +1,1156 @@
+package com.mcusite.roadmap
+
+import android.app.DownloadManager
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.os.Environment
+import android.view.KeyEvent
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.NewReleases
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.NewReleases
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import com.mcusite.roadmap.ui.theme.ExpressiveMotion
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import coil.Coil
+import coil.ImageLoader
+import okhttp3.OkHttpClient
+import com.mcusite.roadmap.ui.AddToListDialog
+import com.mcusite.roadmap.ui.ExportDialog
+import com.mcusite.roadmap.ui.ExpressiveComicBackdrop
+import com.mcusite.roadmap.ui.ExpressiveFloatingNavBar
+import com.mcusite.roadmap.ui.HomeScreen
+import com.mcusite.roadmap.ui.IssueDetailContent
+import com.mcusite.roadmap.ui.IssueTarget
+import com.mcusite.roadmap.ui.LibraryScreen
+import com.mcusite.roadmap.ui.LookupScreen
+import com.mcusite.roadmap.ui.MilestoneDetailContent
+import com.mcusite.roadmap.ui.NavTabSpec
+import com.mcusite.roadmap.ui.OnboardingScreen
+import com.mcusite.roadmap.ui.ReleasesScreen
+import com.mcusite.roadmap.ui.RoadmapScreen
+import com.mcusite.roadmap.ui.SettingsScreen
+import com.mcusite.roadmap.ui.StartQuizSheet
+import com.mcusite.roadmap.ui.UserAvatar
+import com.mcusite.roadmap.ui.theme.Earth616RoadmapTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.net.URLEncoder
+
+private enum class AppTab(val label: String) {
+    Home("Home"),
+    Releases("Releases"),
+    Lookup("Search"),
+    Roadmap("Guide"),
+    Reader("Library"),
+}
+
+class MainActivity : ComponentActivity() {
+    private val volumePageEvents = MutableSharedFlow<Int>(extraBufferCapacity = 4)
+    private var readerInterceptsVolume = false
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (readerInterceptsVolume) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) volumePageEvents.tryEmit(1)
+                    return true
+                }
+                KeyEvent.KEYCODE_VOLUME_UP -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) volumePageEvents.tryEmit(-1)
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Coil.setImageLoader(
+            ImageLoader.Builder(this)
+                .okHttpClient {
+                    OkHttpClient.Builder()
+                        .addInterceptor { chain ->
+                            val req = chain.request().newBuilder()
+                                .header("User-Agent", "PanelComicApp/0.3 (Android)")
+                                .build()
+                            chain.proceed(req)
+                        }
+                        .build()
+                }
+                .build(),
+        )
+        enableEdgeToEdge()
+        val catalog = loadCatalog(this)
+        val store = ProgressStore(this)
+        val initialComicUri = if (intent?.action == Intent.ACTION_VIEW) intent.data else null
+
+        setContent {
+            var themeMode by remember { mutableStateOf(store.loadThemeMode()) }
+            var amoledDark by remember { mutableStateOf(store.isAmoledDark()) }
+            var dynamicColor by remember { mutableStateOf(store.isDynamicColor()) }
+            var accent by remember { mutableStateOf(store.loadAccent()) }
+            var a11y by remember { mutableStateOf(store.loadA11y()) }
+            var userProfile by remember { mutableStateOf(store.loadUserProfile()) }
+            val isDark = when (themeMode) {
+                "light" -> false
+                "dark" -> true
+                else -> isSystemInDarkTheme()
+            }
+            val view = LocalView.current
+            if (!view.isInEditMode) {
+                SideEffect {
+                    val controller = WindowCompat.getInsetsController(window, view)
+                    controller.isAppearanceLightStatusBars = !isDark
+                    controller.isAppearanceLightNavigationBars = !isDark
+                }
+            }
+
+            Earth616RoadmapTheme(
+                darkTheme = isDark,
+                accent = accent,
+                dynamicColor = dynamicColor,
+                amoledDark = amoledDark,
+                highContrast = a11y.highContrast,
+                fontScale = a11y.fontScale,
+                dyslexiaSpacing = a11y.dyslexiaSpacing,
+            ) {
+                if (!userProfile.onboardingCompleted) {
+                    OnboardingScreen(
+                        initialProfile = userProfile,
+                        themeMode = themeMode,
+                        accent = accent,
+                        onSelectThemeMode = { next ->
+                            themeMode = next
+                            store.saveThemeMode(next)
+                        },
+                        onSelectAccent = { next ->
+                            accent = next
+                            store.saveAccent(next)
+                        },
+                        onFinish = { completed ->
+                            val saved = completed.copy(onboardingCompleted = true)
+                            userProfile = saved
+                            store.saveUserProfile(saved)
+                        },
+                    )
+                } else {
+                    Earth616App(
+                        catalog = catalog,
+                        store = store,
+                        userProfile = userProfile,
+                        themeMode = themeMode,
+                        darkTheme = isDark,
+                        amoledDark = amoledDark,
+                        dynamicColor = dynamicColor,
+                        accent = accent,
+                        a11y = a11y,
+                        initialComicUri = initialComicUri,
+                        volumePageEvents = volumePageEvents,
+                        onReaderActiveChanged = { readerInterceptsVolume = it },
+                        onUpdateProfile = { updated ->
+                            userProfile = updated
+                            store.saveUserProfile(updated)
+                        },
+                        onReplayOnboarding = {
+                            val reset = userProfile.copy(onboardingCompleted = false)
+                            userProfile = reset
+                            store.saveUserProfile(reset)
+                        },
+                        onToggleTheme = {
+                            val next = if (isDark) "light" else "dark"
+                            themeMode = next
+                            store.saveThemeMode(next)
+                        },
+                        onSelectThemeMode = { next ->
+                            themeMode = next
+                            store.saveThemeMode(next)
+                        },
+                        onToggleAmoledDark = { next ->
+                            amoledDark = next
+                            store.setAmoledDark(next)
+                        },
+                        onToggleDynamicColor = { next ->
+                            dynamicColor = next
+                            store.setDynamicColor(next)
+                        },
+                        onUpdateAccent = { next ->
+                            accent = next
+                            store.saveAccent(next)
+                        },
+                        onUpdateA11y = { updated ->
+                            a11y = updated
+                            store.saveA11y(updated)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+internal fun openUrl(context: Context, url: String) {
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    }
+}
+
+internal fun urlEnc(s: String): String = URLEncoder.encode(s, "UTF-8")
+
+internal fun downloadComicFile(context: Context, url: String, title: String): Boolean {
+    return runCatching {
+        val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        val safeTitle = title.replace(Regex("[^a-zA-Z0-9._-]+"), "_").trim('_').ifBlank { "comic" }
+        val ext = when {
+            url.contains(".cbz", ignoreCase = true) -> ".cbz"
+            url.contains(".cbr", ignoreCase = true) -> ".cbr"
+            url.contains(".pdf", ignoreCase = true) -> ".pdf"
+            else -> ""
+        }
+        val fileName = if (ext.isNotEmpty() && !safeTitle.endsWith(ext, ignoreCase = true)) "$safeTitle$ext" else safeTitle
+        val req = DownloadManager.Request(Uri.parse(url))
+            .setTitle(title)
+            .setDescription("Downloading via Panel")
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "PanelComics/$fileName")
+        dm.enqueue(req)
+        true
+    }.getOrElse {
+        openUrl(context, url)
+        false
+    }
+}
+
+internal fun openOrDownloadSourceUrl(
+    context: Context,
+    source: ComicSource,
+    query: String,
+    resolvedUrl: String,
+    onFeedback: (String) -> Unit,
+) {
+    if (source.isDirectDownload) {
+        val queued = downloadComicFile(context, resolvedUrl, query)
+        onFeedback(if (queued) "Downloading from ${source.name}…" else "Opening ${source.name} in browser")
+    } else {
+        openUrl(context, resolvedUrl)
+    }
+}
+
+internal fun triggerComicSource(
+    context: Context,
+    source: ComicSource,
+    query: String,
+    onFeedback: (String) -> Unit,
+) {
+    openOrDownloadSourceUrl(context, source, query, buildSourceUrl(source.urlTemplate, query), onFeedback)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Earth616App(
+    catalog: Catalog,
+    store: ProgressStore,
+    userProfile: UserProfile,
+    themeMode: String,
+    darkTheme: Boolean,
+    amoledDark: Boolean,
+    dynamicColor: Boolean,
+    accent: String,
+    a11y: A11ySettings,
+    initialComicUri: Uri? = null,
+    volumePageEvents: SharedFlow<Int>,
+    onReaderActiveChanged: (Boolean) -> Unit,
+    onUpdateProfile: (UserProfile) -> Unit,
+    onReplayOnboarding: () -> Unit,
+    onToggleTheme: () -> Unit,
+    onSelectThemeMode: (String) -> Unit,
+    onToggleAmoledDark: (Boolean) -> Unit,
+    onToggleDynamicColor: (Boolean) -> Unit,
+    onUpdateAccent: (String) -> Unit,
+    onUpdateA11y: (A11ySettings) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+
+    var activeTab by remember { mutableStateOf(AppTab.Home) }
+    var showSettings by remember { mutableStateOf(false) }
+    var readIds by remember { mutableStateOf(store.loadReadIds()) }
+    var savedIds by remember { mutableStateOf(store.loadBookmarks()) }
+    var sources by remember { mutableStateOf(store.loadSources()) }
+    var dbSources by remember { mutableStateOf(store.loadDbSources()) }
+    var library by remember { mutableStateOf(store.loadLibrary()) }
+    var comicsFolders by remember { mutableStateOf(store.loadComicsFolders()) }
+    var scanningFolder by remember { mutableStateOf(false) }
+    var recognizingMetadata by remember { mutableStateOf(false) }
+    var customLists by remember { mutableStateOf(store.loadCustomLists()) }
+    var openReaderEntry by remember { mutableStateOf<ComicLibraryEntry?>(null) }
+    var volumeKeysEnabled by remember { mutableStateOf(store.isVolumeKeysEnabled()) }
+    var defaultGridView by remember { mutableStateOf(store.isGridDefault()) }
+    val allGuides = remember(catalog) { buildAllReadingGuides(catalog) }
+    var selectedGuideId by remember {
+        val saved = store.loadSelectedGuideId()
+        val defaultGuide = allGuides.firstOrNull { it.publisherId in userProfile.favoritePublishers }?.id ?: "marvel_616"
+        mutableStateOf(saved?.takeIf { id -> allGuides.any { it.id == id } } ?: defaultGuide)
+    }
+    val activeGuide = remember(allGuides, selectedGuideId) {
+        allGuides.find { it.id == selectedGuideId } ?: allGuides.first()
+    }
+    val activeCatalog = activeGuide.catalog
+
+    val fallbackSuggestions = remember(userProfile.favoritePublishers) {
+        MarvelApi.dynamicFallbackSuggestions(userProfile.favoritePublishers, 8)
+    }
+    var suggestedQueries by remember {
+        val (cached, _) = store.loadCachedSuggestions()
+        mutableStateOf(cached.ifEmpty { fallbackSuggestions })
+    }
+
+    LaunchedEffect(userProfile.favoritePublishers) {
+        val fresh = MarvelApi.fetchSuggestedQueries(maxCount = 8, favoritePublishers = userProfile.favoritePublishers)
+        if (fresh.isNotEmpty()) {
+            suggestedQueries = fresh
+            store.saveCachedSuggestions(fresh)
+        } else {
+            suggestedQueries = fallbackSuggestions
+        }
+    }
+
+    LaunchedEffect(openReaderEntry, volumeKeysEnabled) {
+        onReaderActiveChanged(openReaderEntry != null && volumeKeysEnabled)
+    }
+    var addMilestoneToListTarget by remember { mutableStateOf<Milestone?>(null) }
+    var detailTarget by remember { mutableStateOf<Milestone?>(null) }
+    var issueDetailTarget by remember { mutableStateOf<IssueTarget?>(null) }
+
+    fun enrichEntriesMetadata(targets: List<ComicLibraryEntry>, forceRematch: Boolean = false) {
+        val pending = if (forceRematch) targets else targets.filter { !it.metadataMatched }
+        if (pending.isEmpty()) return
+        scope.launch {
+            recognizingMetadata = true
+            try {
+                for (item in pending) {
+                    val enriched = runCatching { recognizeComicMetadata(item, catalog) }.getOrNull() ?: continue
+                    val updatedList = library.map { existing ->
+                        if (existing.id == enriched.id) {
+                            enriched.copy(
+                                currentPage = existing.currentPage,
+                                totalPages = maxOf(existing.totalPages, enriched.totalPages),
+                                lastOpenedAt = existing.lastOpenedAt,
+                            )
+                        } else {
+                            existing
+                        }
+                    }
+                    library = updatedList
+                    store.saveLibrary(updatedList)
+                    if (openReaderEntry?.id == enriched.id) {
+                        openReaderEntry = openReaderEntry?.copy(title = enriched.title)
+                    }
+                    if (issueDetailTarget?.localEntry?.id == enriched.id) {
+                        val updatedEntry = updatedList.find { it.id == enriched.id }
+                        if (updatedEntry != null) {
+                            issueDetailTarget = IssueTarget(
+                                titleOrUrl = updatedEntry.matchedWikiTitle ?: updatedEntry.title,
+                                thumbHint = updatedEntry.coverUrl,
+                                fallbackUrl = updatedEntry.matchedUrl,
+                                parentMilestone = null,
+                                localEntry = updatedEntry,
+                            )
+                        }
+                    }
+                }
+            } finally {
+                recognizingMetadata = false
+            }
+        }
+    }
+
+    fun refreshAllFolders(folders: List<LibraryFolder> = comicsFolders, showFeedback: Boolean = false) {
+        if (folders.isEmpty()) return
+        scope.launch {
+            scanningFolder = true
+            try {
+                val updated = scanComicsFolders(context, folders, library)
+                library = updated
+                store.saveLibrary(updated)
+                if (showFeedback) {
+                    val folderCount = updated.count { it.fromFolder }
+                    snackbar.showSnackbar("Found $folderCount comic(s) across ${folders.size} folder(s)")
+                }
+                enrichEntriesMetadata(updated)
+            } finally {
+                scanningFolder = false
+            }
+        }
+    }
+
+    fun addComicsFolder(uri: Uri) {
+        persistTreePermission(context, uri)
+        val uriStr = uri.toString()
+        val label = formatFolderLabel(uri)
+        val updatedFolders = (comicsFolders.filterNot { it.uri == uriStr } + LibraryFolder(uriStr, label))
+        comicsFolders = updatedFolders
+        store.saveComicsFolders(updatedFolders)
+        refreshAllFolders(updatedFolders, showFeedback = true)
+    }
+
+    fun removeComicsFolder(uriStr: String) {
+        runCatching { releaseTreePermission(context, Uri.parse(uriStr)) }
+        val updatedFolders = comicsFolders.filterNot { it.uri == uriStr }
+        comicsFolders = updatedFolders
+        store.saveComicsFolders(updatedFolders)
+        val remaining = if (updatedFolders.isEmpty()) {
+            library.filterNot { it.fromFolder }
+        } else {
+            library.filterNot { it.fromFolder && (it.folderUri == uriStr || it.folderUri == null) }
+        }
+        library = remaining
+        store.saveLibrary(remaining)
+        if (updatedFolders.isNotEmpty()) {
+            refreshAllFolders(updatedFolders, showFeedback = false)
+        }
+        scope.launch { snackbar.showSnackbar("Folder removed") }
+    }
+
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            // Purge orphaned CBZ/PDF copies written to filesDir/comics by older builds
+            val referencedPaths = library.map { it.filePath }.toSet()
+            File(context.filesDir, "comics").listFiles()?.forEach { f ->
+                if (f.absolutePath !in referencedPaths) {
+                    runCatching { f.deleteRecursively() }
+                }
+            }
+            File(context.cacheDir, "reader_tmp").listFiles()?.forEach { f ->
+                runCatching { f.deleteRecursively() }
+            }
+        }
+        if (comicsFolders.isNotEmpty()) {
+            refreshAllFolders(comicsFolders, showFeedback = false)
+        } else {
+            enrichEntriesMetadata(library)
+        }
+    }
+
+    fun openUriInReader(uri: Uri) {
+        scope.launch {
+            val res = importComicUri(context, uri)
+            val entry = res.getOrNull()
+            if (entry != null) {
+                val existing = library.find { it.id == entry.id }
+                val merged = existing?.copy(lastOpenedAt = System.currentTimeMillis()) ?: entry
+                val nextList = listOf(merged) + library.filterNot { it.id == merged.id }
+                library = nextList
+                store.saveLibrary(nextList)
+                openReaderEntry = merged
+                if (!merged.metadataMatched) {
+                    enrichEntriesMetadata(listOf(merged))
+                }
+            } else {
+                snackbar.showSnackbar(res.exceptionOrNull()?.message ?: "Could not open file")
+            }
+        }
+    }
+
+    LaunchedEffect(initialComicUri) {
+        if (initialComicUri != null) {
+            activeTab = AppTab.Reader
+            openUriInReader(initialComicUri)
+        }
+    }
+
+    // Roadmap filter state
+    var selectedTrackId by remember { mutableStateOf("all") }
+    var searchQuery by remember { mutableStateOf("") }
+    var verdictMode by remember { mutableStateOf("all") }
+    var statusFilter by remember { mutableStateOf("all") }
+    var isGridView by remember { mutableStateOf(defaultGridView) }
+
+    // Sheets & Dialogs
+    var showFilterSheet by remember { mutableStateOf(false) }
+    var showQuizSheet by remember { mutableStateOf(false) }
+    var showExportDialog by remember { mutableStateOf(false) }
+
+    // Live Lookup shared state
+    var lookupQuery by remember { mutableStateOf("") }
+    var lookupSource by remember { mutableStateOf("fandom") }
+    var lookupResults by remember { mutableStateOf<List<LookupItem>>(emptyList()) }
+    var lookupLoading by remember { mutableStateOf(false) }
+    var lookupError by remember { mutableStateOf<String?>(null) }
+    var recentSearches by remember { mutableStateOf(store.loadRecentSearches()) }
+
+    fun triggerLookup(query: String, source: String = lookupSource) {
+        val q = query.trim()
+        if (q.isEmpty()) return
+        lookupQuery = q
+        lookupSource = source
+        showSettings = false
+        activeTab = AppTab.Lookup
+        recentSearches = store.addRecentSearch(q)
+        scope.launch {
+            lookupLoading = true
+            lookupError = null
+            try {
+                lookupResults = when (source) {
+                    "fandom" -> MarvelApi.searchMarvelDb(q)
+                    "dc" -> MarvelApi.searchDcDb(q)
+                    "image" -> MarvelApi.searchImageDb(q)
+                    else -> MarvelApi.searchWikipedia(q)
+                }
+            } catch (e: Exception) {
+                lookupError = e.message ?: "Network error"
+                lookupResults = emptyList()
+            } finally {
+                lookupLoading = false
+            }
+        }
+    }
+
+    fun openLocalComicDetails(entry: ComicLibraryEntry) {
+        issueDetailTarget = IssueTarget(
+            titleOrUrl = entry.matchedWikiTitle ?: entry.title,
+            thumbHint = entry.coverUrl,
+            fallbackUrl = entry.matchedUrl,
+            parentMilestone = null,
+            localEntry = entry,
+        )
+    }
+
+    val navTabs = remember {
+        listOf(
+            NavTabSpec(AppTab.Home, AppTab.Home.label, Icons.Filled.Home, Icons.Outlined.Home),
+            NavTabSpec(AppTab.Releases, AppTab.Releases.label, Icons.Filled.NewReleases, Icons.Outlined.NewReleases),
+            NavTabSpec(AppTab.Lookup, AppTab.Lookup.label, Icons.Filled.Search, Icons.Outlined.Search),
+            NavTabSpec(AppTab.Roadmap, AppTab.Roadmap.label, Icons.AutoMirrored.Filled.MenuBook, Icons.AutoMirrored.Outlined.MenuBook),
+            NavTabSpec(AppTab.Reader, AppTab.Reader.label, Icons.Filled.AutoStories, Icons.Outlined.AutoStories),
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
+        ExpressiveComicBackdrop(darkTheme = darkTheme)
+
+        Scaffold(
+            containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbar,
+                    modifier = Modifier.padding(bottom = 96.dp),
+                )
+            },
+            topBar = {
+                ExpressiveTopHeader(
+                    profile = userProfile,
+                    darkTheme = darkTheme,
+                    isSettingsOpen = showSettings,
+                    onToggleTheme = onToggleTheme,
+                    onToggleSettings = { showSettings = !showSettings },
+                )
+            },
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = innerPadding.calculateTopPadding()),
+            ) {
+                if (showSettings) {
+                    SettingsScreen(
+                        profile = userProfile,
+                        themeMode = themeMode,
+                        isDarkEffective = darkTheme,
+                        amoledDark = amoledDark,
+                        dynamicColor = dynamicColor,
+                        accent = accent,
+                        defaultGridView = defaultGridView,
+                        volumeKeysEnabled = volumeKeysEnabled,
+                        a11y = a11y,
+                        sources = sources,
+                        dbSources = dbSources,
+                        folders = comicsFolders,
+                        onUpdateProfile = onUpdateProfile,
+                        onReplayOnboarding = {
+                            showSettings = false
+                            onReplayOnboarding()
+                        },
+                        onAddFolder = { uri -> addComicsFolder(uri) },
+                        onRemoveFolder = { uriStr -> removeComicsFolder(uriStr) },
+                        onSelectThemeMode = onSelectThemeMode,
+                        onToggleAmoledDark = onToggleAmoledDark,
+                        onToggleDynamicColor = onToggleDynamicColor,
+                        onSelectAccent = onUpdateAccent,
+                        onToggleDefaultView = { nextGrid ->
+                            defaultGridView = nextGrid
+                            isGridView = nextGrid
+                            store.setGridDefault(nextGrid)
+                        },
+                        onToggleVolumeKeys = { next ->
+                            volumeKeysEnabled = next
+                            store.setVolumeKeysEnabled(next)
+                        },
+                        onUpdateA11y = onUpdateA11y,
+                        onUpdateSources = { nextSources ->
+                            sources = nextSources
+                            store.saveSources(nextSources)
+                        },
+                        onUpdateDbSources = { nextDb ->
+                            dbSources = nextDb
+                            store.saveDbSources(nextDb)
+                        },
+                        onOpenSync = { showExportDialog = true },
+                        onClearCache = {
+                            MarvelApi.clearCache()
+                            store.clearCachedSuggestions()
+                            suggestedQueries = fallbackSuggestions
+                            scope.launch { snackbar.showSnackbar("Cache cleared") }
+                        },
+                        onResetProgress = {
+                            readIds = emptySet()
+                            savedIds = emptySet()
+                            store.saveReadIds(emptySet())
+                            store.saveBookmarks(emptySet())
+                            scope.launch { snackbar.showSnackbar("All checkmarks & bookmarks cleared") }
+                        },
+                        onCloseSettings = { showSettings = false },
+                    )
+                } else {
+                    AnimatedContent(
+                        targetState = activeTab,
+                        transitionSpec = {
+                            val forward = targetState.ordinal >= initialState.ordinal
+                            val slideIn = slideInHorizontally(tween(220)) { w -> if (forward) w / 10 else -w / 10 }
+                            val slideOut = slideOutHorizontally(tween(180)) { w -> if (forward) -w / 12 else w / 12 }
+                            (fadeIn(ExpressiveMotion.fastEffects()) + slideIn) togetherWith
+                                (fadeOut(ExpressiveMotion.fastEffects()) + slideOut)
+                        },
+                        label = "tabTransition",
+                    ) { tab ->
+                        when (tab) {
+                            AppTab.Home -> HomeScreen(
+                                profile = userProfile,
+                                catalog = activeCatalog,
+                                readIds = readIds,
+                                library = library,
+                                onOpenFeaturedRun = { run ->
+                                    issueDetailTarget = IssueTarget(
+                                        titleOrUrl = run.wikiQuery,
+                                        thumbHint = run.coverUrl,
+                                        fallbackUrl = null,
+                                        parentMilestone = null,
+                                        publisherId = run.publisherId,
+                                        preResolvedLinks = run.links,
+                                    )
+                                },
+                                onOpenMilestone = { detailTarget = it },
+                                onReadLocalComic = { openReaderEntry = it },
+                                onNavigateGuide = { activeTab = AppTab.Roadmap },
+                                onNavigateReleases = { activeTab = AppTab.Releases },
+                                onSearchPublisher = { pub ->
+                                    val src = when (pub.id) {
+                                        "dc" -> "dc"
+                                        "marvel" -> "fandom"
+                                        "image" -> "image"
+                                        else -> "wiki"
+                                    }
+                                    triggerLookup(pub.shortName, src)
+                                },
+                            )
+
+                            AppTab.Roadmap -> RoadmapScreen(
+                            catalog = activeCatalog,
+                            guides = allGuides,
+                            selectedGuideId = selectedGuideId,
+                            onSelectGuide = { newId ->
+                                selectedGuideId = newId
+                                store.saveSelectedGuideId(newId)
+                                selectedTrackId = "all"
+                            },
+                            readIds = readIds,
+                            savedIds = savedIds,
+                            selectedTrackId = selectedTrackId,
+                            searchQuery = searchQuery,
+                            verdictMode = verdictMode,
+                            statusFilter = statusFilter,
+                            isGridView = isGridView,
+                            showFilterSheet = showFilterSheet,
+                            onDismissFilterSheet = { showFilterSheet = false },
+                            onOpenFilterSheet = { showFilterSheet = true },
+                            onOpenQuiz = { showQuizSheet = true },
+                            onSelectTrack = { selectedTrackId = it },
+                            onSearchChange = { searchQuery = it },
+                            onVerdictChange = { verdictMode = it },
+                            onStatusChange = { statusFilter = it },
+                            onToggleGridView = { isGridView = !isGridView },
+                            onResetFilters = {
+                                selectedTrackId = "all"
+                                searchQuery = ""
+                                verdictMode = "all"
+                                statusFilter = "all"
+                            },
+                            onOpenDetail = { detailTarget = it },
+                            onQuickToggleRead = { m ->
+                                val next = if (readIds.contains(m.id)) readIds - m.id else readIds + m.id
+                                readIds = next
+                                store.saveReadIds(next)
+                            },
+                            onSearchLiveDb = { triggerLookup(it) },
+                        )
+
+                        AppTab.Releases -> ReleasesScreen(
+                            sources = sources,
+                            favoritePublishers = userProfile.favoritePublishers,
+                            onOpenIssueDetail = { rel ->
+                                issueDetailTarget = IssueTarget(
+                                    titleOrUrl = rel.title,
+                                    thumbHint = rel.thumb,
+                                    fallbackUrl = rel.url,
+                                    parentMilestone = null,
+                                    publisherId = rel.publisherId,
+                                )
+                            },
+                            onFeedback = { msg -> scope.launch { snackbar.showSnackbar(msg) } },
+                        )
+
+                        AppTab.Reader -> LibraryScreen(
+                            catalog = activeCatalog,
+                            readIds = readIds,
+                            library = library,
+                            folders = comicsFolders,
+                            scanningFolder = scanningFolder,
+                            recognizingMetadata = recognizingMetadata,
+                            customLists = customLists,
+                            onAddFolder = { uri -> addComicsFolder(uri) },
+                            onRemoveFolder = { uriStr -> removeComicsFolder(uriStr) },
+                            onRefreshFolders = { refreshAllFolders(comicsFolders, showFeedback = true) },
+                            onImportAndOpen = { uri -> openUriInReader(uri) },
+                            onOpenEntryDetails = { entry -> openLocalComicDetails(entry) },
+                            onReadNow = { entry -> openReaderEntry = entry },
+                            onRemoveEntry = { entry ->
+                                val nextList = library.filterNot { it.id == entry.id }
+                                library = nextList
+                                store.saveLibrary(nextList)
+                            },
+                            onUpdateCustomLists = { nextLists ->
+                                customLists = nextLists
+                                store.saveCustomLists(nextLists)
+                            },
+                            onOpenMilestone = { milestone -> detailTarget = milestone },
+                            onSelectTrackInGuide = { trackId ->
+                                selectedGuideId = "marvel_616"
+                                store.saveSelectedGuideId("marvel_616")
+                                selectedTrackId = trackId
+                                activeTab = AppTab.Roadmap
+                            },
+                        )
+
+                        AppTab.Lookup -> LookupScreen(
+                            catalog = activeCatalog,
+                            favoritePublishers = userProfile.favoritePublishers,
+                            query = lookupQuery,
+                            source = lookupSource,
+                            results = lookupResults,
+                            loading = lookupLoading,
+                            error = lookupError,
+                            suggestedQueries = suggestedQueries,
+                            recentSearches = recentSearches,
+                            onQueryChange = { lookupQuery = it },
+                            onSourceChange = { newSrc ->
+                                lookupSource = newSrc
+                                if (lookupQuery.isNotBlank()) triggerLookup(lookupQuery, newSrc)
+                            },
+                            onSearch = { triggerLookup(it, lookupSource) },
+                            onClearRecentSearches = {
+                                store.clearRecentSearches()
+                                recentSearches = emptyList()
+                            },
+                            onOpenMilestone = { detailTarget = it },
+                            onOpenFeaturedRun = { run ->
+                                issueDetailTarget = IssueTarget(
+                                    titleOrUrl = run.wikiQuery,
+                                    thumbHint = run.coverUrl,
+                                    fallbackUrl = null,
+                                    parentMilestone = null,
+                                    publisherId = run.publisherId,
+                                    preResolvedLinks = run.links,
+                                )
+                            },
+                            onOpenIssueDetail = { item ->
+                                issueDetailTarget = IssueTarget(
+                                    titleOrUrl = item.title,
+                                    thumbHint = item.thumb,
+                                    fallbackUrl = item.url,
+                                    parentMilestone = null,
+                                    publisherId = item.publisherId.takeIf { it.isNotBlank() },
+                                )
+                            },
+                        )
+                        }
+                    }
+                }
+
+                // Soft top edge fade under the Panel header
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(18.dp)
+                        .align(Alignment.TopCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    MaterialTheme.colorScheme.background,
+                                    Color.Transparent,
+                                ),
+                            ),
+                        ),
+                )
+            }
+        }
+
+        // Soft bottom edge fade behind the floating navigation bar
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(92.dp)
+                .align(Alignment.BottomCenter)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            MaterialTheme.colorScheme.background.copy(alpha = 0.88f),
+                        ),
+                    ),
+                ),
+        )
+
+        ExpressiveFloatingNavBar(
+            tabs = navTabs,
+            selectedTab = activeTab,
+            onSelect = {
+                showSettings = false
+                activeTab = it
+            },
+            darkTheme = darkTheme,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
+    }
+
+    openReaderEntry?.let { activeEntry ->
+        ComicReaderScreen(
+            entry = activeEntry,
+            volumePageEvents = volumePageEvents,
+            volumeKeysEnabled = volumeKeysEnabled,
+            onToggleVolumeKeys = { volumeKeysEnabled = it },
+            onProgressUpdate = { page, total ->
+                val updated = activeEntry.copy(
+                    currentPage = page,
+                    totalPages = total,
+                    lastOpenedAt = System.currentTimeMillis(),
+                )
+                openReaderEntry = updated
+                val nextList = listOf(updated) + library.filterNot { it.id == updated.id }
+                library = nextList
+                store.saveLibrary(nextList)
+            },
+            onClose = { openReaderEntry = null },
+        )
+    }
+
+    val currentIssue = issueDetailTarget
+    val currentMilestone = detailTarget
+    if (currentIssue != null || currentMilestone != null) {
+        ModalBottomSheet(
+            onDismissRequest = {
+                issueDetailTarget = null
+                detailTarget = null
+            },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            if (currentIssue != null) {
+                IssueDetailContent(
+                    target = currentIssue,
+                    sources = sources,
+                    dbSources = dbSources,
+                    onNavigateIssue = { nextTitle ->
+                        issueDetailTarget = IssueTarget(
+                            titleOrUrl = nextTitle,
+                            thumbHint = null,
+                            fallbackUrl = null,
+                            parentMilestone = currentIssue.parentMilestone,
+                            publisherId = currentIssue.publisherId,
+                        )
+                    },
+                    onBackToMilestone = {
+                        issueDetailTarget = null
+                    },
+                    onOpenSettings = {
+                        issueDetailTarget = null
+                        detailTarget = null
+                        showSettings = true
+                    },
+                    onFeedback = { msg -> scope.launch { snackbar.showSnackbar(msg) } },
+                    onReadLocalComic = { localEntry ->
+                        issueDetailTarget = null
+                        openReaderEntry = localEntry
+                    },
+                    onRematchLocalComic = { localEntry ->
+                        scope.launch { snackbar.showSnackbar("Matching against Marvel DB…") }
+                        enrichEntriesMetadata(listOf(localEntry.copy(metadataMatched = false)), forceRematch = true)
+                    },
+                )
+            } else if (currentMilestone != null) {
+                val milestoneGuide = allGuides.find { g -> g.catalog.roadmap.any { it.id == currentMilestone.id } } ?: activeGuide
+                MilestoneDetailContent(
+                    item = currentMilestone,
+                    era = milestoneGuide.catalog.eras.find { it.id == currentMilestone.era },
+                    publisherId = milestoneGuide.publisherId,
+                    isDone = readIds.contains(currentMilestone.id),
+                    isSaved = savedIds.contains(currentMilestone.id),
+                    sources = sources,
+                    dbSources = dbSources,
+                    onToggleRead = {
+                        val next = if (readIds.contains(currentMilestone.id)) readIds - currentMilestone.id else readIds + currentMilestone.id
+                        readIds = next
+                        store.saveReadIds(next)
+                    },
+                    onToggleSave = {
+                        val next = if (savedIds.contains(currentMilestone.id)) savedIds - currentMilestone.id else savedIds + currentMilestone.id
+                        savedIds = next
+                        store.saveBookmarks(next)
+                    },
+                    onAddToList = { addMilestoneToListTarget = currentMilestone },
+                    onOpenIssue = { resolved ->
+                        issueDetailTarget = IssueTarget(
+                            titleOrUrl = resolved.wikiTitle,
+                            thumbHint = resolved.thumb,
+                            fallbackUrl = resolved.url,
+                            parentMilestone = currentMilestone,
+                            publisherId = milestoneGuide.publisherId,
+                        )
+                    },
+                    onOpenSettings = {
+                        detailTarget = null
+                        showSettings = true
+                    },
+                    onFeedback = { msg -> scope.launch { snackbar.showSnackbar(msg) } },
+                )
+            }
+        }
+    }
+
+    addMilestoneToListTarget?.let { targetMilestone ->
+        AddToListDialog(
+            item = CustomListItem(type = "milestone", refId = targetMilestone.id, title = targetMilestone.title),
+            lists = customLists,
+            onUpdateLists = { nextLists ->
+                customLists = nextLists
+                store.saveCustomLists(nextLists)
+            },
+            onDismiss = { addMilestoneToListTarget = null },
+        )
+    }
+
+    if (showQuizSheet) {
+        StartQuizSheet(
+            catalog = activeCatalog,
+            onDismiss = { showQuizSheet = false },
+            onApply = { trackId, newVerdict, firstItem ->
+                selectedTrackId = trackId
+                verdictMode = newVerdict
+                statusFilter = "all"
+                showQuizSheet = false
+                detailTarget = firstItem
+            },
+        )
+    }
+
+    if (showExportDialog) {
+        ExportDialog(
+            initialJson = store.exportJson(readIds, savedIds, sources, customLists),
+            onDismiss = { showExportDialog = false },
+            onCopy = { json ->
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("Earth-616 Progress", json))
+                scope.launch { snackbar.showSnackbar("Progress JSON copied") }
+            },
+            onImport = { json ->
+                val parsed = store.importJson(json)
+                if (parsed != null) {
+                    readIds = parsed.readIds
+                    store.saveReadIds(parsed.readIds)
+                    parsed.bookmarks?.let { bms ->
+                        savedIds = bms
+                        store.saveBookmarks(bms)
+                    }
+                    parsed.customSources?.let { custom ->
+                        val builtIns = sources.filter { it.builtIn }
+                        val merged = builtIns + custom
+                        sources = merged
+                        store.saveSources(merged)
+                    }
+                    parsed.customLists?.let { lists ->
+                        customLists = lists
+                        store.saveCustomLists(lists)
+                    }
+                    showExportDialog = false
+                    scope.launch { snackbar.showSnackbar("Imported ${readIds.size} read, ${savedIds.size} saved") }
+                } else {
+                    scope.launch { snackbar.showSnackbar("Invalid JSON format") }
+                }
+            },
+            onReset = {
+                readIds = emptySet()
+                savedIds = emptySet()
+                store.saveReadIds(emptySet())
+                store.saveBookmarks(emptySet())
+                showExportDialog = false
+                scope.launch { snackbar.showSnackbar("All checkmarks & bookmarks cleared") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ExpressiveTopHeader(
+    profile: UserProfile,
+    darkTheme: Boolean,
+    isSettingsOpen: Boolean,
+    onToggleTheme: () -> Unit,
+    onToggleSettings: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_launcher_art),
+                contentDescription = "Panel icon",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(RoundedCornerShape(8.dp)),
+            )
+            Text(
+                text = "Panel",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                onClick = onToggleTheme,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.size(34.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (darkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
+                        contentDescription = "Toggle theme",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
+            }
+            UserAvatar(
+                profile = profile,
+                size = 34.dp,
+                showRing = isSettingsOpen,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(onClick = onToggleSettings),
+            )
+        }
+    }
+}
