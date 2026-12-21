@@ -381,5 +381,12 @@ class CatalogSearchTest {
         val orig = "Avengers by Jonathan Hickman - The Complete Collection Vol 1 (2020)"
         assertTrue(scoreComicDbMatch(orig, vol1) > scoreComicDbMatch(orig, vol3))
         assertTrue(scoreComicDbMatch(orig, vol3) < 0)
+
+        // Ensure generic series pages are rejected
+        val orig4 = "Avengers by Jonathan Hickman - The Complete Collection Vol 4 (2021)"
+        val genericV4 = LookupItem("Avengers Vol 4", "https://img/a4.jpg", "", "https://marvel.fandom.com/a4", "Marvel DB")
+        val newAvV3 = LookupItem("New Avengers Vol 3", "https://img/na3.jpg", "", "https://marvel.fandom.com/na3", "Marvel DB")
+        assertTrue(scoreComicDbMatch(orig4, genericV4) < 0)
+        assertTrue(scoreComicDbMatch(orig4, newAvV3) < 0)
     }
 }

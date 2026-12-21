@@ -93,6 +93,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -507,14 +508,32 @@ private fun Earth616App(
     var issueDetailTarget by remember { mutableStateOf<IssueTarget?>(null) }
 
     fun enrichEntriesMetadata(targets: List<ComicLibraryEntry>, forceRematch: Boolean = false) {
-        val pending = if (forceRematch) targets else targets.filter { entry ->
-            if (!entry.metadataMatched) true
-            else {
-                val origVol = extractComicVolumeNumber(entry.originalFileName ?: entry.title)
-                val matchVol = extractComicVolumeNumber(entry.matchedWikiTitle ?: entry.title)
-                origVol != null && matchVol != null && origVol != matchVol
-            }
+        val sanitized = targets.map { entry ->
+            val orig = entry.originalFileName
+            if (orig.isNullOrBlank()) return@map entry
+            val cleanOrig = cleanComicFileName(orig)
+            val badDataUri = entry.coverUrl?.startsWith("data:", ignoreCase = true) == true
+            val origVol = extractComicVolumeNumber(orig)
+            val matchVol = extractComicVolumeNumber(entry.matchedWikiTitle ?: entry.title)
+            val volMismatch = origVol != null && matchVol != null && origVol != matchVol
+            val lowCoverage = entry.metadataMatched && comicTokenOverlapCoverage(orig, entry.title) < 0.6f
+            if (badDataUri || volMismatch || lowCoverage) {
+                entry.copy(
+                    title = cleanOrig,
+                    coverUrl = if (badDataUri || volMismatch || lowCoverage) null else entry.coverUrl,
+                    matchedWikiTitle = if (volMismatch || lowCoverage) null else entry.matchedWikiTitle,
+                    matchedUrl = if (volMismatch || lowCoverage) null else entry.matchedUrl,
+                    metadataMatched = false,
+                )
+            } else entry
         }
+        if (sanitized != targets) {
+            val byId = sanitized.associateBy { it.id }
+            val fixedLibrary = library.map { byId[it.id] ?: it }
+            library = fixedLibrary
+            store.saveLibrary(fixedLibrary)
+        }
+        val pending = if (forceRematch) sanitized else sanitized.filter { !it.metadataMatched }
         if (pending.isEmpty()) return
         scope.launch {
             recognizingMetadata = true
@@ -1467,14 +1486,24 @@ private fun ExpressiveTopHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Image(
-                painter = painterResource(R.drawable.ic_launcher_art),
-                contentDescription = "Panel icon",
-                contentScale = ContentScale.Crop,
+            Box(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(RoundedCornerShape(10.dp)),
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.ic_launcher_art),
+                    contentDescription = "Panel icon",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = 1.55f
+                            scaleY = 1.55f
+                        },
+                )
+            }
             Text(
                 text = "Panel",
                 style = MaterialTheme.typography.titleLarge,

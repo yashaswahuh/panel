@@ -642,15 +642,16 @@ fun IssueDetailContent(
                         .width(108.dp)
                         .aspectRatio(2f / 3f),
                 ) {
+                    val safeRemoteCover = coverUrl?.takeIf { it.startsWith("http", ignoreCase = true) }
                     when {
-                        coverUrl != null -> AsyncImage(
-                            model = coverUrl,
+                        localThumb != null -> Image(
+                            bitmap = localThumb!!,
                             contentDescription = "$displayTitle cover",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
                         )
-                        localThumb != null -> Image(
-                            bitmap = localThumb!!,
+                        safeRemoteCover != null -> AsyncImage(
+                            model = safeRemoteCover,
                             contentDescription = "$displayTitle cover",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),

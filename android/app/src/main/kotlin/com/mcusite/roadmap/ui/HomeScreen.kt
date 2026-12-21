@@ -102,7 +102,12 @@ fun HomeScreen(
         }
     }
 
-    val continueItems = remember(library) { library.take(8) }
+    val continueItems = remember(library) {
+        library.sortedWith(
+            compareByDescending<ComicLibraryEntry> { it.currentPage > 0 }
+                .thenByDescending { it.lastOpenedAt },
+        ).take(8)
+    }
     val nextMilestone = remember(catalog, readIds) {
         catalog.roadmap.firstOrNull { it.id !in readIds }
     }
@@ -201,6 +206,14 @@ fun HomeScreen(
             item(key = "home_next_guide") {
                 val era = remember(catalog, nextMilestone) { catalog.eras.find { it.id == nextMilestone.era } }
                 val bmp = remember(nextMilestone.id) { decodeBase64Cover(nextMilestone.id, nextMilestone.cover) }
+                var guideFallbackCover by remember(nextMilestone.id) { mutableStateOf<String?>(null) }
+                LaunchedEffect(nextMilestone.id, bmp) {
+                    if (bmp == null) {
+                        guideFallbackCover = runCatching {
+                            MarvelApi.fetchFallbackCover(nextMilestone.wiki.ifBlank { nextMilestone.title })
+                        }.getOrNull()
+                    }
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(PanelSpacing.md)) {
                     PanelSectionHeader(
                         title = "Next in your Guide",
@@ -225,13 +238,20 @@ fun HomeScreen(
                                     .clip(PanelShapes.thumb)
                                     .background(MaterialTheme.colorScheme.surfaceVariant),
                             ) {
-                                if (bmp != null) {
-                                    Image(
+                                when {
+                                    bmp != null -> Image(
                                         bitmap = bmp,
                                         contentDescription = nextMilestone.title,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize(),
                                     )
+                                    !guideFallbackCover.isNullOrBlank() -> AsyncImage(
+                                        model = guideFallbackCover,
+                                        contentDescription = nextMilestone.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                    else -> FallbackPoster(nextMilestone)
                                 }
                             }
                             Column(
@@ -364,11 +384,10 @@ private fun HomeContinueHeroCard(
 ) {
     val context = LocalContext.current
     var localThumb by remember(entry.filePath) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(entry.filePath, entry.coverUrl) {
-        if (entry.coverUrl.isNullOrBlank()) {
-            localThumb = loadLocalCoverThumbnail(context, entry.filePath)
-        }
+    LaunchedEffect(entry.filePath) {
+        localThumb = loadLocalCoverThumbnail(context, entry.filePath)
     }
+    val httpCover = entry.coverUrl?.takeIf { it.startsWith("http", ignoreCase = true) }
     val pct = if (entry.totalPages > 0) {
         ((entry.currentPage + 1).toFloat() / entry.totalPages.toFloat()).coerceIn(0f, 1f)
     } else 0f
@@ -393,14 +412,14 @@ private fun HomeContinueHeroCard(
                     .background(MaterialTheme.colorScheme.surfaceVariant),
             ) {
                 when {
-                    !entry.coverUrl.isNullOrBlank() -> AsyncImage(
-                        model = entry.coverUrl,
+                    localThumb != null -> Image(
+                        bitmap = localThumb!!,
                         contentDescription = entry.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
-                    localThumb != null -> Image(
-                        bitmap = localThumb!!,
+                    httpCover != null -> AsyncImage(
+                        model = httpCover,
                         contentDescription = entry.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),

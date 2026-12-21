@@ -874,8 +874,8 @@ private fun LibraryContinueCard(
 ) {
     val context = LocalContext.current
     var localThumb by remember(entry.filePath) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(entry.filePath, entry.coverUrl) {
-        if (entry.coverUrl.isNullOrBlank()) localThumb = loadLocalCoverThumbnail(context, entry.filePath)
+    LaunchedEffect(entry.filePath) {
+        localThumb = loadLocalCoverThumbnail(context, entry.filePath)
     }
     val pct = if (entry.totalPages > 0) ((entry.currentPage + 1).toFloat() / entry.totalPages.toFloat()).coerceIn(0f, 1f) else 0f
 
@@ -926,8 +926,8 @@ private fun LibraryGridItem(
 ) {
     val context = LocalContext.current
     var localThumb by remember(entry.filePath) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(entry.filePath, entry.coverUrl) {
-        if (entry.coverUrl.isNullOrBlank()) localThumb = loadLocalCoverThumbnail(context, entry.filePath)
+    LaunchedEffect(entry.filePath) {
+        localThumb = loadLocalCoverThumbnail(context, entry.filePath)
     }
     val isFinished = entry.totalPages > 0 && entry.currentPage >= entry.totalPages - 1
     val isNew = entry.currentPage == 0
@@ -1014,25 +1014,33 @@ private fun LibraryGridItem(
             overflow = TextOverflow.Ellipsis,
         )
         if (!selectionMode) {
-            Button(
+            Surface(
                 onClick = onReadNow,
                 shape = PanelShapes.chip,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(30.dp),
             ) {
-                Icon(
-                    Icons.Filled.PlayArrow,
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp),
-                )
-                Spacer(Modifier.width(3.dp))
-                Text(
-                    text = if (entry.currentPage > 0 && !isFinished) "Resume" else "Read",
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                )
+                Row(
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        text = if (entry.currentPage > 0 && !isFinished) "Resume" else "Read",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }
@@ -1052,8 +1060,8 @@ private fun LibraryListRow(
 ) {
     val context = LocalContext.current
     var localThumb by remember(entry.filePath) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(entry.filePath, entry.coverUrl) {
-        if (entry.coverUrl.isNullOrBlank()) localThumb = loadLocalCoverThumbnail(context, entry.filePath)
+    LaunchedEffect(entry.filePath) {
+        localThumb = loadLocalCoverThumbnail(context, entry.filePath)
     }
     val pct = if (entry.totalPages > 0) ((entry.currentPage + 1).toFloat() / entry.totalPages.toFloat()).coerceIn(0f, 1f) else 0f
 
@@ -1116,20 +1124,21 @@ private fun ComicCoverThumbnail(
     localThumb: ImageBitmap?,
     modifier: Modifier = Modifier,
 ) {
+    val httpCover = entry.coverUrl?.takeIf { it.startsWith("http", ignoreCase = true) }
     Box(
         modifier = modifier
             .clip(PanelShapes.thumb)
             .background(MaterialTheme.colorScheme.surfaceVariant),
     ) {
         when {
-            !entry.coverUrl.isNullOrBlank() -> AsyncImage(
-                model = entry.coverUrl,
+            localThumb != null -> Image(
+                bitmap = localThumb,
                 contentDescription = "${entry.title} cover",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
-            localThumb != null -> Image(
-                bitmap = localThumb,
+            httpCover != null -> AsyncImage(
+                model = httpCover,
                 contentDescription = "${entry.title} cover",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

@@ -775,18 +775,30 @@ internal fun extractComicVolumeNumber(raw: String): Int? {
     return trailing
 }
 
+internal fun comicTokenOverlapCoverage(origTitle: String, candidateTitle: String): Float {
+    val qTokens = comicTokenSet(cleanComicFileName(origTitle))
+    if (qTokens.isEmpty()) return 0f
+    val cTokens = comicTokenSet(candidateTitle)
+    return qTokens.intersect(cTokens).size.toFloat() / qTokens.size.toFloat()
+}
+
 internal fun scoreComicDbMatch(origTitle: String, candidate: LookupItem): Int {
+    val qTokens = comicTokenSet(cleanComicFileName(origTitle))
+    val cTokens = comicTokenSet(candidate.title)
+    val overlap = qTokens.intersect(cTokens).size
+    val coverage = if (qTokens.isNotEmpty()) overlap.toFloat() / qTokens.size.toFloat() else 0f
+    // Reject short/generic series pages (e.g. "Avengers Vol 4" for "Avengers by Jonathan Hickman: Complete Collection Vol 4")
+    if (qTokens.size >= 3 && coverage < 0.6f) return -200
+
     val targetVol = extractComicVolumeNumber(origTitle)
     val candVol = extractComicVolumeNumber(candidate.title)
     var score = 0
     if (targetVol != null && candVol != null) {
         score += if (targetVol == candVol) 120 else -150
     } else if (targetVol != null) {
-        score -= 20
+        score -= 30
     }
-    val qTokens = comicTokenSet(cleanComicFileName(origTitle))
-    val cTokens = comicTokenSet(candidate.title)
-    score += qTokens.intersect(cTokens).size * 12
+    score += overlap * 12
     val normQ = cleanComicFileName(origTitle).lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
     val normC = candidate.title.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
     if (normQ.isNotEmpty() && normQ == normC) score += 60
@@ -805,7 +817,7 @@ suspend fun recognizeComicMetadata(
     val query = buildComicLookupQuery(orig)
     val targetVol = extractComicVolumeNumber(orig)
 
-    // 1. Check local catalog milestones for strong title overlap
+    // 1. Check local catalog milestones only for linking matchedMilestoneId (never overwrite title/cover with base64)
     val qTokens = tokenSet(query)
     val bestMilestone = if (qTokens.size >= 2) {
         catalog.roadmap
@@ -829,11 +841,6 @@ suspend fun recognizeComicMetadata(
         add(query)
         val noYear = cleanTitle.replace(Regex("\\b(19|20)\\d{2}\\b"), "").replace(Regex("\\s{2,}"), " ").trim()
         if (noYear.isNotBlank() && noYear != cleanTitle) add(noYear)
-        val words = noYear.ifBlank { query }.split(" ").filter { it.isNotBlank() }
-        if (words.size > 4) {
-            val base = words.take(4).joinToString(" ")
-            add(if (targetVol != null) "$base Vol $targetVol" else base)
-        }
     }.distinct()
 
     var networkOk = false
@@ -845,41 +852,39 @@ suspend fun recognizeComicMetadata(
             networkOk = true
             val list = attempt.getOrDefault(emptyList())
             list.forEach { item -> allCandidates.putIfAbsent(item.url.ifBlank { item.title }, item) }
-            val hasExactVolHit = targetVol != null && list.any {
-                extractComicVolumeNumber(it.title) == targetVol && !it.thumb.isNullOrBlank()
-            }
-            if (hasExactVolHit) break
-            if (targetVol == null && list.any { !it.thumb.isNullOrBlank() }) break
+            val hasStrongHit = list.any { scoreComicDbMatch(orig, it) > 100 }
+            if (hasStrongHit) break
         }
     }
 
     val bestDb = allCandidates.values
         .map { it to scoreComicDbMatch(orig, it) }
-        .filter { (_, score) -> if (targetVol != null) score > 0 else true }
+        .filter { (_, score) -> score > 0 }
         .maxByOrNull { (_, score) -> score }
         ?.first
 
-    when {
-        bestDb != null -> entry.copy(
-            title = bestDb.title,
+    val safeCover = entry.coverUrl?.takeIf { it.startsWith("http", ignoreCase = true) }
+    val dbCover = bestDb?.thumb?.takeIf { it.startsWith("http", ignoreCase = true) }
+
+    if (bestDb != null) {
+        val chosenTitle = if (bestDb.title.length >= cleanTitle.length * 0.8f) bestDb.title else cleanTitle
+        entry.copy(
+            title = chosenTitle,
             originalFileName = orig,
-            coverUrl = bestDb.thumb ?: bestMilestone?.cover ?: entry.coverUrl,
+            coverUrl = dbCover ?: safeCover,
             matchedWikiTitle = bestDb.title,
             matchedUrl = bestDb.url,
             matchedMilestoneId = bestMilestone?.id ?: entry.matchedMilestoneId,
             metadataMatched = true,
         )
-        bestMilestone != null -> entry.copy(
-            title = bestMilestone.title,
-            originalFileName = orig,
-            coverUrl = bestMilestone.cover ?: entry.coverUrl,
-            matchedWikiTitle = bestMilestone.wiki,
-            matchedMilestoneId = bestMilestone.id,
-            metadataMatched = true,
-        )
-        else -> entry.copy(
+    } else {
+        entry.copy(
             title = cleanTitle.ifBlank { entry.title },
             originalFileName = orig,
+            coverUrl = safeCover,
+            matchedWikiTitle = null,
+            matchedUrl = null,
+            matchedMilestoneId = bestMilestone?.id ?: entry.matchedMilestoneId,
             metadataMatched = networkOk,
         )
     }
