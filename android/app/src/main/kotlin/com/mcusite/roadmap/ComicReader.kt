@@ -144,21 +144,23 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 enum class ReaderMode(val label: String) {
-    LTR("Left to Right"),
-    RTL("Right to Left"),
+    LTR("LTR"),
+    RTL("RTL"),
+    DOUBLE("Double"),
     VERTICAL("Vertical"),
 }
 
 enum class ReaderFit(val label: String) {
-    FIT_SCREEN("Fit Screen"),
     FIT_WIDTH("Fit Width"),
     FIT_HEIGHT("Fit Height"),
+    ORIGINAL("Original"),
+    FIT_SCREEN("Fit Screen"),
 }
 
 enum class ReaderBg(val label: String, val color: Color) {
-    BLACK("Pitch", Color(0xFF000000)),
-    CHARCOAL("Charcoal", Color(0xFF14141C)),
-    PAPER("Paper", Color(0xFFF3EFE6)),
+    BLACK("Black", Color(0xFF000000)),
+    GRAY("Gray", Color(0xFF202026)),
+    WHITE("White", Color(0xFFF5F5F7)),
 }
 
 internal data class ZipEntryMeta(
@@ -363,7 +365,7 @@ class ComicDocument private constructor(
     private val pdfFd: ParcelFileDescriptor?,
     private val tempCacheFile: File? = null,
 ) : Closeable {
-    private val pageCache = object : LruCache<Int, ImageBitmap>(6) {}
+    private val pageCache = object : LruCache<Int, ImageBitmap>(8) {}
     private val thumbCache = object : LruCache<Int, ImageBitmap>(32) {}
     private val pdfLock = Any()
 
@@ -595,6 +597,10 @@ suspend fun importComicUri(context: Context, uri: Uri): Result<ComicLibraryEntry
     runCatching {
         persistTreePermission(context, uri)
         val rawName = queryDisplayName(context, uri)
+        val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+        if (!isAllowedComicFile(rawName, mime)) {
+            error(UNSUPPORTED_FILE_MESSAGE)
+        }
         val ext = rawName.substringAfterLast('.', "").lowercase()
         val directDoc = ComicDocument.open(context, uri).getOrNull()
         val (targetPath, doc) = if (directDoc != null) {
@@ -844,8 +850,18 @@ fun ComicReaderScreen(
     entry: ComicLibraryEntry,
     volumePageEvents: SharedFlow<Int> = MutableSharedFlow(),
     volumeKeysEnabled: Boolean = true,
+    tapZonesEnabled: Boolean = true,
+    initialMode: ReaderMode = ReaderMode.LTR,
+    initialFit: ReaderFit = ReaderFit.FIT_WIDTH,
+    initialBg: ReaderBg = ReaderBg.BLACK,
+    nextItemLabel: String? = null,
+    onOpenNextItem: (() -> Unit)? = null,
     onToggleVolumeKeys: (Boolean) -> Unit = {},
+    onToggleTapZones: (Boolean) -> Unit = {},
+    onReaderPrefsChanged: (ReaderMode, ReaderFit, ReaderBg) -> Unit = { _, _, _ -> },
     onProgressUpdate: (currentPage: Int, totalPages: Int) -> Unit,
+    onZoomPersist: (Float) -> Unit = {},
+    onMarkFinished: () -> Unit = {},
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -854,19 +870,26 @@ fun ComicReaderScreen(
 
     var doc by remember(entry.filePath) { mutableStateOf<ComicDocument?>(null) }
     var loadError by remember(entry.filePath) { mutableStateOf<String?>(null) }
-    var mode by remember { mutableStateOf(ReaderMode.LTR) }
-    var fit by remember { mutableStateOf(ReaderFit.FIT_SCREEN) }
-    var bg by remember { mutableStateOf(ReaderBg.BLACK) }
-    var dimAlpha by remember { mutableFloatStateOf(0f) }
+    var mode by remember { mutableStateOf(initialMode) }
+    var fit by remember { mutableStateOf(initialFit) }
+    var bg by remember { mutableStateOf(initialBg) }
+    var brightness by remember { mutableFloatStateOf(-1f) } // -1 = system default
     var keepScreenOn by remember { mutableStateOf(true) }
-    var showHud by remember { mutableStateOf(true) }
+    var guidedPanelView by remember { mutableStateOf(false) }
+    var guidedStep by remember { mutableIntStateOf(0) }
+    var showHud by remember { mutableStateOf(false) } // fullscreen by default
     var showSettings by remember { mutableStateOf(false) }
     var showPageGrid by remember { mutableStateOf(false) }
+    var showCompletion by remember { mutableStateOf(false) }
+    var showPageToast by remember { mutableStateOf(false) }
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubPage by remember { mutableIntStateOf(entry.currentPage.coerceAtLeast(0)) }
+    var hudInteractionNonce by remember { mutableIntStateOf(0) }
     var currentPage by remember(entry.id) { mutableIntStateOf(entry.currentPage.coerceAtLeast(0)) }
 
-    var activeZoom by remember { mutableFloatStateOf(1f) }
-    var externalZoomTarget by remember { mutableFloatStateOf(1f) }
-    var zoomCommandNonce by remember { mutableIntStateOf(0) }
+    var activeZoom by remember(entry.id) { mutableFloatStateOf(entry.savedZoom.coerceIn(1f, 10f)) }
+    var externalZoomTarget by remember(entry.id) { mutableFloatStateOf(entry.savedZoom.coerceIn(1f, 10f)) }
+    var zoomCommandNonce by remember { mutableIntStateOf(if (entry.savedZoom > 1.05f) 1 else 0) }
 
     BackHandler(onBack = onClose)
 
@@ -875,6 +898,46 @@ fun ComicReaderScreen(
         val window = (context as? Activity)?.window
         if (keepScreenOn) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
+
+    // Window brightness override (restored on close)
+    DisposableEffect(brightness) {
+        val window = (context as? Activity)?.window
+        val lp = window?.attributes
+        if (lp != null && brightness in 0.05f..1f) {
+            lp.screenBrightness = brightness
+            window.attributes = lp
+        }
+        onDispose {
+            if (window != null && brightness in 0.05f..1f) {
+                val reset = window.attributes
+                reset.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                window.attributes = reset
+            }
+        }
+    }
+
+    // Auto-hide HUD after 3.5s when open and idle
+    LaunchedEffect(showHud, hudInteractionNonce, isScrubbing, showSettings, showPageGrid, showCompletion) {
+        if (showHud && !isScrubbing && !showSettings && !showPageGrid && !showCompletion) {
+            kotlinx.coroutines.delay(3500)
+            showHud = false
+        }
+    }
+
+    // Brief page toast when HUD is hidden and page changes
+    LaunchedEffect(currentPage, showHud) {
+        if (!showHud && doc != null) {
+            showPageToast = true
+            kotlinx.coroutines.delay(1200)
+            showPageToast = false
+        }
+    }
+
+    // Persist zoom per comic when settled
+    LaunchedEffect(activeZoom) {
+        kotlinx.coroutines.delay(400)
+        onZoomPersist(activeZoom.coerceIn(1f, 10f))
     }
 
     // Immersive system bars synced with HUD visibility
@@ -983,16 +1046,23 @@ fun ComicReaderScreen(
             }
 
             LaunchedEffect(loadedDoc, currentPage) {
-                // 0ms adjacent page pre-fetching into ComicDocument LRU cache
+                // Preload next 2 pages and previous 1 page into ComicDocument LRU cache
                 launch(Dispatchers.IO) {
                     if (currentPage + 1 < total) loadedDoc.loadPage(currentPage + 1)
+                    if (currentPage + 2 < total) loadedDoc.loadPage(currentPage + 2)
                     if (currentPage - 1 >= 0) loadedDoc.loadPage(currentPage - 1)
                 }
             }
 
             fun goToPage(target: Int) {
-                val clamped = target.coerceIn(0, total - 1)
+                if (target >= total && total > 0) {
+                    showCompletion = true
+                    return
+                }
+                val clamped = target.coerceIn(0, (total - 1).coerceAtLeast(0))
                 currentPage = clamped
+                scrubPage = clamped
+                guidedStep = 0
                 onProgressUpdate(clamped, total)
                 scope.launch {
                     if (mode == ReaderMode.VERTICAL) listState.scrollToItem(clamped)
@@ -1022,20 +1092,90 @@ fun ComicReaderScreen(
                     commandZoom = externalZoomTarget,
                     commandNonce = zoomCommandNonce,
                     onZoomChanged = { activeZoom = it },
-                    onToggleHud = { showHud = !showHud },
+                    onToggleHud = {
+                        showHud = !showHud
+                        hudInteractionNonce++
+                    },
                 )
+            } else if (mode == ReaderMode.DOUBLE) {
+                val pairCount = ((total + 1) / 2).coerceAtLeast(1)
+                val doublePager = rememberPagerState(
+                    initialPage = (currentPage / 2).coerceIn(0, pairCount - 1),
+                    pageCount = { pairCount },
+                )
+                LaunchedEffect(doublePager) {
+                    snapshotFlow { doublePager.currentPage }.distinctUntilChanged().collect { spread ->
+                        val p = (spread * 2).coerceIn(0, (total - 1).coerceAtLeast(0))
+                        currentPage = p
+                        onProgressUpdate(p, total)
+                    }
+                }
+                HorizontalPager(
+                    state = doublePager,
+                    beyondViewportPageCount = 1,
+                    modifier = Modifier.fillMaxSize(),
+                ) { spreadIdx ->
+                    val leftIdx = spreadIdx * 2
+                    val rightIdx = leftIdx + 1
+                    var leftBmp by remember(loadedDoc, leftIdx) { mutableStateOf<ImageBitmap?>(null) }
+                    var rightBmp by remember(loadedDoc, rightIdx) { mutableStateOf<ImageBitmap?>(null) }
+                    LaunchedEffect(loadedDoc, leftIdx) { leftBmp = loadedDoc.loadPage(leftIdx) }
+                    LaunchedEffect(loadedDoc, rightIdx) {
+                        if (rightIdx < total) rightBmp = loadedDoc.loadPage(rightIdx)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(spreadIdx, tapZonesEnabled) {
+                                detectTapGestures { pos ->
+                                    if (!tapZonesEnabled) {
+                                        showHud = !showHud
+                                        hudInteractionNonce++
+                                    } else {
+                                        val w = size.width.coerceAtLeast(1)
+                                        when {
+                                            pos.x < w / 3f -> {
+                                                val prev = (spreadIdx - 1).coerceAtLeast(0)
+                                                scope.launch { doublePager.animateScrollToPage(prev) }
+                                            }
+                                            pos.x > w * 2f / 3f -> {
+                                                if (spreadIdx + 1 >= pairCount) showCompletion = true
+                                                else scope.launch { doublePager.animateScrollToPage(spreadIdx + 1) }
+                                            }
+                                            else -> {
+                                                showHud = !showHud
+                                                hudInteractionNonce++
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
+                            leftBmp?.let {
+                                Image(bitmap = it, contentDescription = "Page ${leftIdx + 1}", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                            }
+                        }
+                        Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+                            rightBmp?.let {
+                                Image(bitmap = it, contentDescription = "Page ${rightIdx + 1}", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                            }
+                        }
+                    }
+                }
             } else {
                 HorizontalPager(
                     state = pagerState,
                     reverseLayout = mode == ReaderMode.RTL,
                     userScrollEnabled = activeZoom <= 1.02f,
-                    beyondViewportPageCount = 1,
+                    beyondViewportPageCount = 2,
                     modifier = Modifier.fillMaxSize(),
                 ) { pageIdx ->
                     val isCurrent = pageIdx == pagerState.currentPage
                     val pageOffset = kotlin.math.abs(pagerState.getOffsetDistanceInPages(pageIdx))
-                    val depthScale = if (activeZoom <= 1.02f) (1f - pageOffset * 0.06f).coerceIn(0.92f, 1f) else 1f
-                    val depthAlpha = if (activeZoom <= 1.02f) (1f - pageOffset * 0.28f).coerceIn(0.65f, 1f) else 1f
+                    val depthScale = if (activeZoom <= 1.02f) (1f - pageOffset * 0.04f).coerceIn(0.95f, 1f) else 1f
+                    val depthAlpha = if (activeZoom <= 1.02f) (1f - pageOffset * 0.22f).coerceIn(0.72f, 1f) else 1f
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1055,16 +1195,34 @@ fun ComicReaderScreen(
                                 if (pageIdx == pagerState.currentPage) activeZoom = s
                             },
                             onTapZone = { zone ->
-                                when (zone) {
-                                    -1 -> {
-                                        val step = if (mode == ReaderMode.RTL) 1 else -1
-                                        goToPage(currentPage + step)
+                                if (!tapZonesEnabled) {
+                                    showHud = !showHud
+                                    hudInteractionNonce++
+                                } else if (guidedPanelView && zone == 1) {
+                                    // Experimental 2x2 panel step-through
+                                    if (guidedStep < 3) {
+                                        guidedStep++
+                                        triggerZoomPreset(1.9f)
+                                    } else {
+                                        guidedStep = 0
+                                        triggerZoomPreset(1f)
+                                        goToPage(currentPage + 1)
                                     }
-                                    1 -> {
-                                        val step = if (mode == ReaderMode.RTL) -1 else 1
-                                        goToPage(currentPage + step)
+                                } else {
+                                    when (zone) {
+                                        -1 -> {
+                                            val step = if (mode == ReaderMode.RTL) 1 else -1
+                                            goToPage(currentPage + step)
+                                        }
+                                        1 -> {
+                                            val step = if (mode == ReaderMode.RTL) -1 else 1
+                                            goToPage(currentPage + step)
+                                        }
+                                        else -> {
+                                            showHud = !showHud
+                                            hudInteractionNonce++
+                                        }
                                     }
-                                    else -> showHud = !showHud
                                 }
                             },
                         )
@@ -1072,12 +1230,76 @@ fun ComicReaderScreen(
                 }
             }
 
-            if (dimAlpha > 0.01f) {
-                Box(
+            // Brief page toast when HUD is hidden
+            AnimatedVisibility(
+                visible = showPageToast && !showHud,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 20.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xCC0E0E11),
+                ) {
+                    Text(
+                        text = "Page ${currentPage + 1} of $total",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
+
+            // Floating thumbnail preview card while scrubbing
+            if (isScrubbing && total > 1) {
+                var scrubThumb by remember(loadedDoc, scrubPage) { mutableStateOf<ImageBitmap?>(null) }
+                LaunchedEffect(loadedDoc, scrubPage) {
+                    scrubThumb = loadedDoc.loadThumbnail(scrubPage, maxDimPx = 220)
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xEE17171C),
+                    border = BorderStroke(1.dp, Color(0x33FFFFFF)),
                     modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = dimAlpha)),
-                )
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = 86.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(84.dp)
+                                .aspectRatio(2f / 3f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFF222229)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            scrubThumb?.let {
+                                Image(
+                                    bitmap = it,
+                                    contentDescription = "Preview page ${scrubPage + 1}",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
+                        Text(
+                            text = "${scrubPage + 1} / $total",
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.sp,
+                            color = Color.White,
+                        )
+                    }
+                }
             }
 
             // Always-accessible floating zoom badge when zoomed in
@@ -1231,9 +1453,24 @@ fun ComicReaderScreen(
                             )
                         }
                         if (total > 1) {
+                            Text(
+                                text = "${if (isScrubbing) scrubPage + 1 else currentPage + 1} / $total",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 4.dp),
+                            )
                             Slider(
-                                value = currentPage.toFloat(),
-                                onValueChange = { goToPage(it.roundToInt()) },
+                                value = if (isScrubbing) scrubPage.toFloat() else currentPage.toFloat(),
+                                onValueChange = {
+                                    isScrubbing = true
+                                    scrubPage = it.roundToInt().coerceIn(0, total - 1)
+                                    hudInteractionNonce++
+                                },
+                                onValueChangeFinished = {
+                                    isScrubbing = false
+                                    goToPage(scrubPage)
+                                },
                                 valueRange = 0f..(total - 1).toFloat(),
                                 modifier = Modifier.weight(1f),
                             )
@@ -1286,30 +1523,32 @@ fun ComicReaderScreen(
                         Text("Reader Controls", style = MaterialTheme.typography.headlineSmall)
 
                         ExpressiveGroupedCard(position = ExpressiveGroupedItemPosition.Top) {
-                            Text("READING DIRECTION", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            Text("LAYOUT & DIRECTION", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                             ExpressiveConnectedButtonGroup(
                                 items = ReaderMode.entries,
                                 selectedItem = mode,
                                 onSelect = { next ->
                                     mode = next
+                                    onReaderPrefsChanged(next, fit, bg)
                                     activeZoom = 1f
                                     externalZoomTarget = 1f
                                     zoomCommandNonce++
                                     scope.launch {
                                         if (next == ReaderMode.VERTICAL) listState.scrollToItem(currentPage)
-                                        else pagerState.scrollToPage(currentPage)
+                                        else if (next != ReaderMode.DOUBLE) pagerState.scrollToPage(currentPage)
                                     }
                                 },
                                 label = { it.label },
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                            if (mode != ReaderMode.VERTICAL) {
+                            if (mode != ReaderMode.VERTICAL && mode != ReaderMode.DOUBLE) {
                                 Text("PAGE FIT", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 ExpressiveConnectedButtonGroup(
-                                    items = ReaderFit.entries,
-                                    selectedItem = fit,
+                                    items = listOf(ReaderFit.FIT_WIDTH, ReaderFit.FIT_HEIGHT, ReaderFit.ORIGINAL),
+                                    selectedItem = if (fit == ReaderFit.FIT_SCREEN) ReaderFit.FIT_WIDTH else fit,
                                     onSelect = {
                                         fit = it
+                                        onReaderPrefsChanged(mode, it, bg)
                                         triggerZoomPreset(1f)
                                     },
                                     label = { it.label },
@@ -1319,49 +1558,29 @@ fun ComicReaderScreen(
                         }
 
                         ExpressiveGroupedCard(position = ExpressiveGroupedItemPosition.Middle) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text("ZOOM (${(activeZoom * 100).roundToInt()}%)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                                Text("Pinch up to 1000%", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                listOf(1f to "1×", 2f to "2×", 3.5f to "3.5×", 5f to "5×").forEach { (preset, lbl) ->
-                                    FilterChip(
-                                        selected = kotlin.math.abs(activeZoom - preset) < 0.25f,
-                                        onClick = { triggerZoomPreset(preset) },
-                                        shape = CircleShape,
-                                        label = { Text(lbl, fontWeight = FontWeight.Bold, fontSize = 12.sp) },
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                            }
-                            Slider(
-                                value = activeZoom.coerceIn(1f, 10f),
-                                onValueChange = { triggerZoomPreset(it) },
-                                valueRange = 1f..10f,
-                            )
-                        }
-
-                        ExpressiveGroupedCard(position = ExpressiveGroupedItemPosition.Middle) {
-                            Text("BACKDROP & DIMMING", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            Text("BACKGROUND & BRIGHTNESS", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 ReaderBg.entries.forEach { choice ->
                                     FilterChip(
                                         selected = bg == choice,
-                                        onClick = { bg = choice },
+                                        onClick = {
+                                            bg = choice
+                                            onReaderPrefsChanged(mode, fit, choice)
+                                        },
                                         shape = CircleShape,
                                         label = { Text(choice.label, fontSize = 12.sp) },
                                     )
                                 }
                             }
-                            Text("Dim Filter (${(dimAlpha * 100).roundToInt()}%)", style = MaterialTheme.typography.bodySmall)
-                            Slider(value = dimAlpha, onValueChange = { dimAlpha = it }, valueRange = 0f..0.7f)
+                            Text(
+                                text = if (brightness < 0f) "Brightness: System" else "Brightness: ${(brightness * 100).roundToInt()}%",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            Slider(
+                                value = if (brightness < 0f) 0.6f else brightness,
+                                onValueChange = { brightness = it.coerceIn(0.05f, 1f) },
+                                valueRange = 0.05f..1f,
+                            )
                         }
 
                         ExpressiveGroupedCard(position = ExpressiveGroupedItemPosition.Bottom) {
@@ -1382,10 +1601,100 @@ fun ComicReaderScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(Modifier.weight(1f)) {
+                                    Text("Tap Zones", style = MaterialTheme.typography.titleSmall)
+                                    Text("Left/right thirds flip pages, center toggles controls", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Switch(checked = tapZonesEnabled, onCheckedChange = onToggleTapZones)
+                            }
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
                                     Text("Volume Keys Turn Pages", style = MaterialTheme.typography.titleSmall)
                                     Text("Press Volume Down / Up to flip pages", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 Switch(checked = volumeKeysEnabled, onCheckedChange = onToggleVolumeKeys)
+                            }
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Guided Panel View (Experimental)", style = MaterialTheme.typography.titleSmall)
+                                    Text("Tap right edge to step through zoomed page quadrants", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Switch(checked = guidedPanelView, onCheckedChange = {
+                                    guidedPanelView = it
+                                    guidedStep = 0
+                                    if (!it) triggerZoomPreset(1f)
+                                })
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (showCompletion) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xB8000000)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text("Finished issue", style = MaterialTheme.typography.titleLarge)
+                            Text(
+                                entry.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Button(
+                                onClick = {
+                                    onMarkFinished()
+                                    showCompletion = false
+                                    onClose()
+                                },
+                                shape = CircleShape,
+                                modifier = Modifier.fillMaxWidth().height(48.dp),
+                            ) {
+                                Text("Mark as done")
+                            }
+                            if (nextItemLabel != null && onOpenNextItem != null) {
+                                androidx.compose.material3.OutlinedButton(
+                                    onClick = {
+                                        onMarkFinished()
+                                        showCompletion = false
+                                        onOpenNextItem()
+                                    },
+                                    shape = CircleShape,
+                                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                                ) {
+                                    Text("Next: $nextItemLabel", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            androidx.compose.material3.TextButton(
+                                onClick = {
+                                    showCompletion = false
+                                    onClose()
+                                },
+                            ) {
+                                Text("Back to library")
                             }
                         }
                     }
@@ -1535,6 +1844,7 @@ private fun computeFitMultiplier(
         ReaderFit.FIT_SCREEN -> containScale
         ReaderFit.FIT_WIDTH -> cw / iw
         ReaderFit.FIT_HEIGHT -> ch / ih
+        ReaderFit.ORIGINAL -> 1f
     }
     return (targetScale / containScale).coerceAtLeast(1f)
 }
@@ -1734,12 +2044,11 @@ private fun ZoomableComicPage(
                 detectTapGestures(
                     onDoubleTap = { tapOffset ->
                         val cur = scaleState
-                        val nextScale = when {
-                            cur < 1.8f -> 2.75f
-                            cur < 4.2f -> 5.5f
-                            else -> 1f
-                        }
                         val bmp = latestBitmap
+                        val fitWidthMult = if (bmp != null) {
+                            computeFitMultiplier(latestBoxSize, bmp.width, bmp.height, ReaderFit.FIT_WIDTH)
+                        } else 2.2f
+                        val nextScale = if (cur > 1.25f) 1f else fitWidthMult.coerceAtLeast(2.2f)
                         val center = Offset(latestBoxSize.width / 2f, latestBoxSize.height / 2f)
                         val focus = tapOffset - center
                         val ratio = nextScale / cur.coerceAtLeast(1f)
@@ -1757,8 +2066,8 @@ private fun ZoomableComicPage(
                         } else {
                             val w = latestBoxSize.width.coerceAtLeast(1)
                             val zone = when {
-                                pos.x < w * 0.22f -> -1
-                                pos.x > w * 0.78f -> 1
+                                pos.x < w / 3f -> -1
+                                pos.x > w * 2f / 3f -> 1
                                 else -> 0
                             }
                             latestOnTapZone(zone)

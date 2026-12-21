@@ -15,7 +15,7 @@ android {
   namespace = "com.mcusite.roadmap"
   compileSdk = 36
   defaultConfig {
-    applicationId = "com.mcusite.roadmap"
+    applicationId = "com.yashaswahuh.panel"
     minSdk = 26
     targetSdk = 36
     versionCode = 3

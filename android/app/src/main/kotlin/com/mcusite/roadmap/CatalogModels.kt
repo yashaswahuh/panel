@@ -136,6 +136,7 @@ data class ComicLibraryEntry(
     val matchedUrl: String? = null,
     val matchedMilestoneId: String? = null,
     val metadataMatched: Boolean = false,
+    val savedZoom: Float = 1f,
 )
 
 data class CustomListItem(
@@ -966,6 +967,31 @@ class ProgressStore(context: Context) {
         prefs.edit().putBoolean("default_grid_view", isGrid).apply()
     }
 
+    fun loadReaderMode(): String = prefs.getString("reader_default_mode", "LTR") ?: "LTR"
+    fun saveReaderMode(mode: String) {
+        prefs.edit().putString("reader_default_mode", mode).apply()
+    }
+
+    fun loadReaderFit(): String = prefs.getString("reader_default_fit", "FIT_WIDTH") ?: "FIT_WIDTH"
+    fun saveReaderFit(fit: String) {
+        prefs.edit().putString("reader_default_fit", fit).apply()
+    }
+
+    fun loadReaderBg(): String = prefs.getString("reader_default_bg", "BLACK") ?: "BLACK"
+    fun saveReaderBg(bg: String) {
+        prefs.edit().putString("reader_default_bg", bg).apply()
+    }
+
+    fun isTapZonesEnabled(): Boolean = prefs.getBoolean("reader_tap_zones_enabled", true)
+    fun setTapZonesEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("reader_tap_zones_enabled", enabled).apply()
+    }
+
+    fun hasAskedNotificationPermission(): Boolean = prefs.getBoolean("asked_notif_perm", false)
+    fun setAskedNotificationPermission() {
+        prefs.edit().putBoolean("asked_notif_perm", true).apply()
+    }
+
     fun loadSources(): List<ComicSource> {
         val raw = prefs.getString("comic_sources_v1", null)
         val savedById = mutableMapOf<String, ComicSource>()
@@ -1068,6 +1094,7 @@ class ProgressStore(context: Context) {
                                 matchedUrl = o.optString("matchedUrl", "").takeIf { it.isNotBlank() },
                                 matchedMilestoneId = o.optString("matchedMilestoneId", "").takeIf { it.isNotBlank() },
                                 metadataMatched = o.optBoolean("metadataMatched", false),
+                                savedZoom = o.optDouble("savedZoom", 1.0).toFloat().coerceIn(1f, 10f),
                             ),
                         )
                     }
@@ -1097,7 +1124,8 @@ class ProgressStore(context: Context) {
                     .put("matchedWikiTitle", e.matchedWikiTitle ?: "")
                     .put("matchedUrl", e.matchedUrl ?: "")
                     .put("matchedMilestoneId", e.matchedMilestoneId ?: "")
-                    .put("metadataMatched", e.metadataMatched),
+                    .put("metadataMatched", e.metadataMatched)
+                    .put("savedZoom", e.savedZoom.toDouble()),
             )
         }
         prefs.edit().putString("comic_library_v1", arr.toString()).apply()

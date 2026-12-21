@@ -2,6 +2,7 @@ package com.mcusite.roadmap.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,29 +20,22 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -50,7 +44,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import com.mcusite.roadmap.COMIC_PUBLISHERS
 import com.mcusite.roadmap.Catalog
 import com.mcusite.roadmap.ComicLibraryEntry
 import com.mcusite.roadmap.ComicPublisher
@@ -58,9 +51,14 @@ import com.mcusite.roadmap.FEATURED_COMIC_RUNS
 import com.mcusite.roadmap.FeaturedComicRun
 import com.mcusite.roadmap.MarvelApi
 import com.mcusite.roadmap.Milestone
+import com.mcusite.roadmap.ReleaseItem
 import com.mcusite.roadmap.UserProfile
 import com.mcusite.roadmap.decodeBase64Cover
 import com.mcusite.roadmap.loadLocalCoverThumbnail
+import com.mcusite.roadmap.ui.theme.MonoFontFamily
+import com.mcusite.roadmap.ui.theme.PanelColors
+import com.mcusite.roadmap.ui.theme.PanelShapes
+import com.mcusite.roadmap.ui.theme.PanelSpacing
 import java.util.Calendar
 import java.util.concurrent.ConcurrentHashMap
 
@@ -91,10 +89,10 @@ fun HomeScreen(
     onReadLocalComic: (ComicLibraryEntry) -> Unit,
     onNavigateGuide: () -> Unit,
     onNavigateReleases: () -> Unit,
-    onSearchPublisher: (ComicPublisher) -> Unit,
+    onNavigateLibrary: () -> Unit = {},
+    onOpenReleaseDetail: (ReleaseItem) -> Unit = {},
+    onSearchPublisher: (ComicPublisher) -> Unit = {},
 ) {
-    var selectedPublisherId by remember { mutableStateOf("all") }
-
     val greeting = remember {
         val hr = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         when {
@@ -104,334 +102,253 @@ fun HomeScreen(
         }
     }
 
-    val publisherMap = remember { COMIC_PUBLISHERS.associateBy { it.id } }
+    val continueItems = remember(library) { library.take(8) }
+    val nextMilestone = remember(catalog, readIds) {
+        catalog.roadmap.firstOrNull { it.id !in readIds }
+    }
+    val essentialRuns = remember(profile.favoritePublishers) {
+        FEATURED_COMIC_RUNS.sortedByDescending { it.publisherId in profile.favoritePublishers }
+    }
+    val featuredRun = essentialRuns.firstOrNull()
+    val rowRuns = remember(essentialRuns) { essentialRuns.drop(1) }
 
-    val filteredRuns = remember(selectedPublisherId, profile.favoritePublishers) {
-        val base = if (selectedPublisherId == "all") {
-            FEATURED_COMIC_RUNS.sortedByDescending { it.publisherId in profile.favoritePublishers }
-        } else {
-            FEATURED_COMIC_RUNS.filter { it.publisherId == selectedPublisherId }
+    val cal = remember { Calendar.getInstance() }
+    val year = cal.get(Calendar.YEAR)
+    val monthIndex = cal.get(Calendar.MONTH)
+    var monthReleases by remember { mutableStateOf<List<ReleaseItem>>(emptyList()) }
+    var releasesLoading by remember { mutableStateOf(false) }
+    var releasesError by remember { mutableStateOf<String?>(null) }
+    var releasesRetryNonce by remember { mutableIntStateOf(0) }
+
+    val activeReleasePubs = remember(profile.favoritePublishers) {
+        val supported = setOf("marvel", "dc", "image", "dark_horse")
+        profile.favoritePublishers.filter { it in supported }.toSet().ifEmpty { setOf("marvel", "dc", "image", "dark_horse") }
+    }
+
+    LaunchedEffect(year, monthIndex, activeReleasePubs, releasesRetryNonce) {
+        releasesLoading = true
+        releasesError = null
+        try {
+            val (items, _) = MarvelApi.fetchMonthlyReleases(
+                year = year,
+                monthIndex = monthIndex,
+                continueToken = null,
+                favoritePublishers = activeReleasePubs,
+            )
+            monthReleases = items.take(12)
+        } catch (e: Exception) {
+            releasesError = e.message ?: "Could not load this month's releases"
+        } finally {
+            releasesLoading = false
         }
-        base
     }
 
-    val heroRun = remember(filteredRuns) { filteredRuns.firstOrNull() ?: FEATURED_COMIC_RUNS.firstOrNull() }
-    val heroCoverUrl = heroRun?.let { rememberRunCoverUrl(it) }
-    val heroPublisher = heroRun?.let { publisherMap[it.publisherId] }
-
-    val dcRuns = remember { FEATURED_COMIC_RUNS.filter { it.publisherId == "dc" } }
-    val indieRuns = remember { FEATURED_COMIC_RUNS.filter { it.publisherId in setOf("dark_horse", "image", "idw", "boom") } }
-    val upNextMilestones = remember(catalog, readIds) {
-        catalog.roadmap.filterNot { it.id in readIds }.take(10)
-    }
+    val colRegex = remember { Regex("\\b(TPB|HC|Omnibus|Epic Collection|Compendium)\\b", RegexOption.IGNORE_CASE) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+        contentPadding = PaddingValues(
+            start = PanelSpacing.screenPadding,
+            end = PanelSpacing.screenPadding,
+            top = PanelSpacing.sm,
+            bottom = 88.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(PanelSpacing.sectionGap),
     ) {
-        // Greeting + Publisher Chips
-        item(key = "home_greeting") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // 1. Small 1-line greeting + Continue Reading Hero
+        item(key = "home_continue_section") {
+            Column(verticalArrangement = Arrangement.spacedBy(PanelSpacing.md)) {
                 Text(
                     text = "$greeting, ${profile.displayName}",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item {
-                        FilterChip(
-                            selected = selectedPublisherId == "all",
-                            onClick = { selectedPublisherId = "all" },
-                            shape = CircleShape,
-                            label = { Text("All Publishers", fontSize = 12.sp) },
-                        )
-                    }
-                    items(COMIC_PUBLISHERS, key = { it.id }) { pub ->
-                        FilterChip(
-                            selected = selectedPublisherId == pub.id,
-                            onClick = { selectedPublisherId = pub.id },
-                            shape = CircleShape,
-                            leadingIcon = {
-                                Box(
-                                    Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(pub.accentHex)),
-                                )
-                            },
-                            label = { Text(pub.shortName, fontSize = 12.sp) },
-                        )
-                    }
-                }
-            }
-        }
 
-        // Cinematic Hero Spotlight
-        if (heroRun != null) {
-        item(key = "home_hero") {
-            Surface(
-                onClick = { onOpenFeaturedRun(heroRun) },
-                shape = RoundedCornerShape(26.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(236.dp),
-            ) {
-                Box(Modifier.fillMaxSize()) {
-                    if (heroCoverUrl != null) {
-                        AsyncImage(
-                            model = heroCoverUrl,
-                            contentDescription = heroRun.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        Box(
-                            Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(
-                                            Color(heroPublisher?.accentHex ?: 0xFFE62429).copy(alpha = 0.45f),
-                                            MaterialTheme.colorScheme.surfaceContainerHighest,
-                                        ),
-                                    ),
-                                ),
-                        )
-                    }
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color(0x22000000),
-                                        Color(0xCC0C0C10),
-                                        Color(0xF20C0C10),
-                                    ),
-                                ),
-                            ),
+                if (continueItems.isNotEmpty()) {
+                    PanelSectionHeader(
+                        title = "Continue Reading",
+                        actionLabel = "See all",
+                        onAction = onNavigateLibrary,
                     )
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(PanelSpacing.md),
                     ) {
-                        if (heroPublisher != null) {
-                            Surface(
-                                shape = CircleShape,
-                                color = Color(heroPublisher.accentHex),
-                            ) {
-                                Text(
-                                    text = "${heroPublisher.shortName} · ${heroRun.year}",
-                                    color = Color.White,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
-                                )
-                            }
-                        }
-                        Text(
-                            text = heroRun.title,
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = Color.White,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "${heroRun.creator} · ${heroRun.issues}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFD4D4D8),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(top = 4.dp),
-                        ) {
-                            Button(
-                                onClick = { onOpenFeaturedRun(heroRun) },
-                                shape = CircleShape,
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                            ) {
-                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Read Info", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                            FilledTonalButton(
-                                onClick = onNavigateReleases,
-                                shape = CircleShape,
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                            ) {
-                                Text("New Pull List", fontSize = 12.sp)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        }
-
-        // Continue Reading Shelf (local library)
-        if (library.isNotEmpty()) {
-            item(key = "home_continue") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    HomeSectionHeader(title = "Continue Reading")
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(library.take(8), key = { it.id }) { entry ->
-                            HomeLocalContinueCard(
+                        items(continueItems, key = { it.id }) { entry ->
+                            HomeContinueHeroCard(
                                 entry = entry,
                                 onClick = { onReadLocalComic(entry) },
                             )
                         }
                     }
-                }
-            }
-        }
-
-        // Featured Runs Carousel (filtered or personalized)
-        item(key = "home_featured_runs") {
-            val sectionTitle = if (selectedPublisherId == "all") "Essential Series Across Publishers"
-            else "${publisherMap[selectedPublisherId]?.name ?: "Featured"} Spotlight"
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                HomeSectionHeader(title = sectionTitle)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(filteredRuns, key = { it.id }) { run ->
-                        HomeFeaturedRunCard(
-                            run = run,
-                            publisher = publisherMap[run.publisherId],
-                            onClick = { onOpenFeaturedRun(run) },
-                        )
-                    }
-                }
-            }
-        }
-
-        // Browse by Publisher Rail
-        item(key = "home_publishers") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                HomeSectionHeader(title = "Browse Publishers")
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(COMIC_PUBLISHERS, key = { "pub_${it.id}" }) { pub ->
-                        Surface(
-                            onClick = { onSearchPublisher(pub) },
-                            shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            modifier = Modifier.width(154.dp),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Box(
-                                    Modifier
-                                        .width(28.dp)
-                                        .height(4.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(pub.accentHex)),
-                                )
-                                Text(pub.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    pub.tagline,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // DC Spotlight (when viewing All)
-        if (selectedPublisherId == "all") {
-            item(key = "home_dc_row") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    HomeSectionHeader(
-                        title = "DC Comics Essentials",
-                        actionLabel = "Search DC",
-                        onAction = { publisherMap["dc"]?.let(onSearchPublisher) },
+                } else {
+                    PanelEmptyState(
+                        icon = Icons.AutoMirrored.Filled.MenuBook,
+                        title = "Start your reading shelf",
+                        message = "Open the reading guide or add a comics folder in your library to resume right where you left off.",
+                        primaryLabel = "Explore Guide",
+                        onPrimary = onNavigateGuide,
+                        secondaryLabel = "Open Library",
+                        onSecondary = onNavigateLibrary,
                     )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(dcRuns, key = { "dc_${it.id}" }) { run ->
-                            HomeFeaturedRunCard(
-                                run = run,
-                                publisher = publisherMap[run.publisherId],
-                                onClick = { onOpenFeaturedRun(run) },
-                            )
-                        }
-                    }
-                }
-            }
-
-            item(key = "home_indie_row") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    HomeSectionHeader(title = "Dark Horse, Image & Indie Icons")
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(indieRuns, key = { "indie_${it.id}" }) { run ->
-                            HomeFeaturedRunCard(
-                                run = run,
-                                publisher = publisherMap[run.publisherId],
-                                onClick = { onOpenFeaturedRun(run) },
-                            )
-                        }
-                    }
                 }
             }
         }
 
-        // Marvel Guide Up Next Carousel
-        if (upNextMilestones.isNotEmpty() && (selectedPublisherId == "all" || selectedPublisherId == "marvel")) {
-            item(key = "home_guide_row") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    HomeSectionHeader(
-                        title = "Marvel Guide · Up Next",
-                        actionLabel = "Full Guide",
+        // 2. Next in your Guide (one compact card with Open button)
+        if (nextMilestone != null) {
+            item(key = "home_next_guide") {
+                val era = remember(catalog, nextMilestone) { catalog.eras.find { it.id == nextMilestone.era } }
+                val bmp = remember(nextMilestone.id) { decodeBase64Cover(nextMilestone.id, nextMilestone.cover) }
+                Column(verticalArrangement = Arrangement.spacedBy(PanelSpacing.md)) {
+                    PanelSectionHeader(
+                        title = "Next in your Guide",
+                        actionLabel = "See all",
                         onAction = onNavigateGuide,
                     )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(upNextMilestones, key = { "guide_${it.id}" }) { m ->
-                            val bmp = remember(m.id) { decodeBase64Cover(m.id, m.cover) }
-                            Surface(
-                                onClick = { onOpenMilestone(m) },
-                                shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                modifier = Modifier.width(126.dp),
+                    Surface(
+                        onClick = { onOpenMilestone(nextMilestone) },
+                        shape = PanelShapes.card,
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(PanelSpacing.md),
+                            horizontalArrangement = Arrangement.spacedBy(PanelSpacing.md),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(56.dp)
+                                    .aspectRatio(2f / 3f)
+                                    .clip(PanelShapes.thumb)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant),
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .aspectRatio(2f / 3f)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                                    ) {
-                                        if (bmp != null) {
-                                            Image(
-                                                bitmap = bmp,
-                                                contentDescription = m.title,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize(),
-                                            )
-                                        }
-                                    }
-                                    Text(
-                                        m.title,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontSize = 12.sp,
-                                        minLines = 2,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
+                                if (bmp != null) {
+                                    Image(
+                                        bitmap = bmp,
+                                        contentDescription = nextMilestone.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
                                     )
                                 }
                             }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(PanelSpacing.xs),
+                            ) {
+                                Text(
+                                    text = listOfNotNull(era?.num, nextMilestone.year).joinToString(" · "),
+                                    fontFamily = MonoFontFamily,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    text = nextMilestone.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = nextMilestone.issues,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Button(
+                                onClick = { onOpenMilestone(nextMilestone) },
+                                shape = PanelShapes.chip,
+                                contentPadding = PaddingValues(horizontal = PanelSpacing.lg, vertical = PanelSpacing.sm),
+                            ) {
+                                Text("Open", style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. New this month (horizontal row from Releases)
+        item(key = "home_new_releases") {
+            Column(verticalArrangement = Arrangement.spacedBy(PanelSpacing.md)) {
+                PanelSectionHeader(
+                    title = "New this month",
+                    actionLabel = "See all",
+                    onAction = onNavigateReleases,
+                )
+                when {
+                    releasesLoading && monthReleases.isEmpty() -> {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(PanelSpacing.md)) {
+                            items(4, key = { "rel_sk_$it" }) {
+                                PanelCoverSkeleton(modifier = Modifier.width(116.dp))
+                            }
+                        }
+                    }
+                    releasesError != null && monthReleases.isEmpty() -> {
+                        PanelErrorState(
+                            message = releasesError!!,
+                            onRetry = { releasesRetryNonce++ },
+                        )
+                    }
+                    monthReleases.isNotEmpty() -> {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(PanelSpacing.md)) {
+                            items(monthReleases, key = { "${it.publisherId}_${it.title}" }) { rel ->
+                                val isCol = colRegex.containsMatchIn(rel.title)
+                                PanelCoverCard(
+                                    title = rel.title,
+                                    coverUrl = rel.thumb,
+                                    badgeText = if (isCol) "TPB" else "NEW",
+                                    publisherId = rel.publisherId,
+                                    onClick = { onOpenReleaseDetail(rel) },
+                                    modifier = Modifier.width(116.dp),
+                                )
+                            }
+                        }
+                    }
+                    else -> {
+                        Surface(
+                            shape = PanelShapes.card,
+                            color = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = "No releases listed for ${MarvelApi.MONTHS[monthIndex]} $year yet.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(PanelSpacing.lg),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Essential Series (compact Featured card + horizontal cover row)
+        if (essentialRuns.isNotEmpty()) {
+            item(key = "home_essential_series") {
+                Column(verticalArrangement = Arrangement.spacedBy(PanelSpacing.md)) {
+                    PanelSectionHeader(title = "Essential Series")
+
+                    if (featuredRun != null) {
+                        HomeCompactFeaturedCard(
+                            run = featuredRun,
+                            onClick = { onOpenFeaturedRun(featuredRun) },
+                        )
+                    }
+
+                    if (rowRuns.isNotEmpty()) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(PanelSpacing.md)) {
+                            items(rowRuns, key = { it.id }) { run ->
+                                HomeEssentialRunCard(
+                                    run = run,
+                                    onClick = { onOpenFeaturedRun(run) },
+                                )
+                            }
                         }
                     }
                 }
@@ -441,141 +358,38 @@ fun HomeScreen(
 }
 
 @Composable
-private fun HomeSectionHeader(
-    title: String,
-    actionLabel: String? = null,
-    onAction: (() -> Unit)? = null,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        if (actionLabel != null && onAction != null) {
-            TextButton(onClick = onAction) {
-                Text(actionLabel, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.width(2.dp))
-                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(14.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun HomeFeaturedRunCard(
-    run: FeaturedComicRun,
-    publisher: ComicPublisher?,
-    onClick: () -> Unit,
-) {
-    val coverUrl = rememberRunCoverUrl(run)
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.width(132.dp),
-    ) {
-        Column(
-            modifier = Modifier.padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(2f / 3f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-            ) {
-                if (coverUrl != null) {
-                    AsyncImage(
-                        model = coverUrl,
-                        contentDescription = run.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .background(Color(publisher?.accentHex ?: 0xFFE62429).copy(alpha = 0.25f))
-                            .padding(8.dp),
-                        contentAlignment = Alignment.BottomStart,
-                    ) {
-                        Text(
-                            run.title,
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                if (publisher != null) {
-                    Surface(
-                        shape = CircleShape,
-                        color = Color(0xCC0A0A0F),
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(6.dp),
-                    ) {
-                        Text(
-                            publisher.shortName,
-                            color = Color.White,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                        )
-                    }
-                }
-            }
-            Text(
-                run.title,
-                style = MaterialTheme.typography.titleSmall,
-                fontSize = 12.sp,
-                minLines = 2,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                run.year,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 11.sp,
-            )
-        }
-    }
-}
-
-@Composable
-private fun HomeLocalContinueCard(
+private fun HomeContinueHeroCard(
     entry: ComicLibraryEntry,
     onClick: () -> Unit,
 ) {
     val context = LocalContext.current
     var localThumb by remember(entry.filePath) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(entry.filePath, entry.coverUrl) {
-        if (entry.coverUrl == null) {
+        if (entry.coverUrl.isNullOrBlank()) {
             localThumb = loadLocalCoverThumbnail(context, entry.filePath)
         }
     }
-    val pct = if (entry.totalPages > 0) ((entry.currentPage + 1).toFloat() / entry.totalPages.toFloat()).coerceIn(0f, 1f) else 0f
+    val pct = if (entry.totalPages > 0) {
+        ((entry.currentPage + 1).toFloat() / entry.totalPages.toFloat()).coerceIn(0f, 1f)
+    } else 0f
 
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.width(220.dp),
+        shape = PanelShapes.card,
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.width(268.dp),
     ) {
         Row(
-            modifier = Modifier.padding(10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(PanelSpacing.md),
+            horizontalArrangement = Arrangement.spacedBy(PanelSpacing.md),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
-                    .width(52.dp)
+                    .width(84.dp)
                     .aspectRatio(2f / 3f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                    .clip(PanelShapes.thumb)
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
             ) {
                 when {
                     !entry.coverUrl.isNullOrBlank() -> AsyncImage(
@@ -590,26 +404,135 @@ private fun HomeLocalContinueCard(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
+                    else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = entry.format,
+                            fontFamily = MonoFontFamily,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(PanelSpacing.sm),
+            ) {
                 Text(
-                    entry.title,
+                    text = entry.title,
                     style = MaterialTheme.typography.titleSmall,
-                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (entry.totalPages > 0) {
-                    ExpressiveWavyProgressBar(progress = pct, height = 5.dp)
+                    PanelProgressBar(progress = pct, height = 4.dp)
                     Text(
-                        "Page ${entry.currentPage + 1}/${entry.totalPages}",
+                        text = "Page ${entry.currentPage + 1} of ${entry.totalPages}",
+                        fontFamily = MonoFontFamily,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Text(
+                        text = "Tap to start reading",
                         style = MaterialTheme.typography.bodySmall,
-                        fontSize = 10.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
         }
     }
+}
+
+@Composable
+private fun HomeCompactFeaturedCard(
+    run: FeaturedComicRun,
+    onClick: () -> Unit,
+) {
+    val coverUrl = rememberRunCoverUrl(run)
+    Surface(
+        onClick = onClick,
+        shape = PanelShapes.card,
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(PanelSpacing.md),
+            horizontalArrangement = Arrangement.spacedBy(PanelSpacing.md),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(72.dp)
+                    .aspectRatio(2f / 3f)
+                    .clip(PanelShapes.thumb)
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+            ) {
+                if (!coverUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = coverUrl,
+                        contentDescription = run.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(PanelSpacing.xs),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(PanelColors.publisherColor(run.publisherId)),
+                    )
+                    Text(
+                        text = "Featured · ${PanelColors.publisherLabel(run.publisherId)} · ${run.year}",
+                        fontFamily = MonoFontFamily,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+                Text(
+                    text = run.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${run.creator} · ${run.issues}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeEssentialRunCard(
+    run: FeaturedComicRun,
+    onClick: () -> Unit,
+) {
+    val coverUrl = rememberRunCoverUrl(run)
+    PanelCoverCard(
+        title = run.title,
+        coverUrl = coverUrl,
+        subtitle = run.year,
+        badgeText = PanelColors.publisherLabel(run.publisherId).uppercase(),
+        publisherId = run.publisherId,
+        onClick = onClick,
+        modifier = Modifier.width(116.dp),
+    )
 }

@@ -60,7 +60,7 @@ class ExpressivePressIndication(private val overlayColor: Color) : IndicationNod
                 interactionSource.interactions.collect { interaction ->
                     when (interaction) {
                         is PressInteraction.Press -> {
-                            alpha.animateTo(0.11f, spring(stiffness = Spring.StiffnessMedium))
+                            alpha.animateTo(0.08f, spring(stiffness = Spring.StiffnessMedium))
                         }
                         is PressInteraction.Release,
                         is PressInteraction.Cancel -> {
@@ -89,8 +89,8 @@ private val LightColorScheme = lightColorScheme(
     onPrimaryContainer = PaperOnCrimsonContainer,
     secondary = PaperGold,
     onSecondary = Color.White,
-    secondaryContainer = PaperGoldContainer,
-    onSecondaryContainer = PaperOnGoldContainer,
+    secondaryContainer = PaperSurfaceHigh,
+    onSecondaryContainer = PaperInk,
     tertiary = PaperGreen,
     onTertiary = Color.White,
     tertiaryContainer = PaperGreenContainer,
@@ -117,8 +117,8 @@ private val DarkColorScheme = darkColorScheme(
     onPrimaryContainer = DarkOnCrimsonContainer,
     secondary = DarkGold,
     onSecondary = DarkGoldOn,
-    secondaryContainer = DarkGoldContainer,
-    onSecondaryContainer = DarkOnGoldContainer,
+    secondaryContainer = DarkSurfaceHigh,
+    onSecondaryContainer = DarkInk,
     tertiary = DarkGreen,
     onTertiary = DarkGreenOn,
     tertiaryContainer = DarkGreenContainer,
@@ -139,14 +139,14 @@ private val DarkColorScheme = darkColorScheme(
 )
 
 private val HighContrastDarkScheme = darkColorScheme(
-    primary = Color(0xFFFF4545),
+    primary = Color(0xFFFF5252),
     onPrimary = Color.Black,
     primaryContainer = Color(0xFF5C0A0A),
     onPrimaryContainer = Color.White,
     secondary = Color(0xFFFBBF24),
     onSecondary = Color.Black,
-    secondaryContainer = Color(0xFF473000),
-    onSecondaryContainer = Color(0xFFFFF3C4),
+    secondaryContainer = Color(0xFF222229),
+    onSecondaryContainer = Color.White,
     tertiary = Color(0xFF4ADE80),
     onTertiary = Color.Black,
     tertiaryContainer = Color(0xFF0A3D1C),
@@ -158,65 +158,55 @@ private val HighContrastDarkScheme = darkColorScheme(
     surfaceVariant = Color(0xFF1D1D24),
     onSurfaceVariant = Color(0xFFE4E4E7),
     surfaceContainerLowest = Color.Black,
-    surfaceContainerLow = Color(0xFF0D0D12),
-    surfaceContainer = Color(0xFF15151C),
-    surfaceContainerHigh = Color(0xFF1E1E28),
-    surfaceContainerHighest = Color(0xFF282834),
+    surfaceContainerLow = Color(0xFF0E0E12),
+    surfaceContainer = Color(0xFF0E0E12),
+    surfaceContainerHigh = Color(0xFF1D1D24),
+    surfaceContainerHighest = Color(0xFF1D1D24),
     outline = Color(0xCCFFFFFF),
     outlineVariant = Color(0x80FFFFFF),
 )
 
 private val HighContrastLightScheme = lightColorScheme(
-    primary = Color(0xFFB91C1C),
+    primary = Color(0xFFB71C1C),
     onPrimary = Color.White,
     primaryContainer = Color(0xFFFEE2E2),
     onPrimaryContainer = Color(0xFF7F1D1D),
     secondary = Color(0xFF92400E),
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFFEF3C7),
-    onSecondaryContainer = Color(0xFF78350F),
+    secondaryContainer = Color(0xFFE4E4E7),
+    onSecondaryContainer = Color.Black,
     tertiary = Color(0xFF166534),
     onTertiary = Color.White,
     tertiaryContainer = Color(0xFFDCFCE7),
     onTertiaryContainer = Color(0xFF14532D),
     background = Color.White,
     onBackground = Color.Black,
-    surface = Color(0xFFF7F7FA),
+    surface = Color(0xFFF6F6F8),
     onSurface = Color.Black,
     surfaceVariant = Color(0xFFE4E4E7),
     onSurfaceVariant = Color(0xFF18181B),
     surfaceContainerLowest = Color.White,
-    surfaceContainerLow = Color(0xFFF4F4F6),
-    surfaceContainer = Color(0xFFECECF0),
-    surfaceContainerHigh = Color(0xFFE2E2E8),
-    surfaceContainerHighest = Color(0xFFD6D6DE),
+    surfaceContainerLow = Color(0xFFF6F6F8),
+    surfaceContainer = Color(0xFFF6F6F8),
+    surfaceContainerHigh = Color(0xFFE4E4E7),
+    surfaceContainerHighest = Color(0xFFE4E4E7),
     outline = Color.Black,
     outlineVariant = Color(0x99000000),
 )
 
+// Unified corner radius scale: 12dp cards, 20dp sheets, full for chips
 private val ExpressiveShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(30.dp),
+    medium = RoundedCornerShape(12.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(20.dp),
 )
 
 object ExpressiveMotion {
-    fun <T> fastSpatial(): FiniteAnimationSpec<T> = spring(
-        dampingRatio = 0.8f,
-        stiffness = Spring.StiffnessMedium,
-    )
-
-    fun <T> defaultSpatial(): FiniteAnimationSpec<T> = spring(
-        dampingRatio = 0.8f,
-        stiffness = Spring.StiffnessMediumLow,
-    )
-
-    fun <T> fastEffects(): FiniteAnimationSpec<T> = spring(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = Spring.StiffnessHigh,
-    )
+    fun <T> fastSpatial(): FiniteAnimationSpec<T> = PanelMotion.easeOutFast()
+    fun <T> defaultSpatial(): FiniteAnimationSpec<T> = PanelMotion.easeOutDefault()
+    fun <T> fastEffects(): FiniteAnimationSpec<T> = PanelMotion.easeOutFast()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -250,7 +240,6 @@ fun Earth616RoadmapTheme(
                 onPrimary = DarkGoldOn,
                 primaryContainer = DarkGoldContainer,
                 onPrimaryContainer = DarkOnGoldContainer,
-                surfaceTint = DarkGold,
             )
         } else {
             baseScheme.copy(
@@ -258,7 +247,6 @@ fun Earth616RoadmapTheme(
                 onPrimary = Color.White,
                 primaryContainer = PaperGoldContainer,
                 onPrimaryContainer = PaperOnGoldContainer,
-                surfaceTint = PaperGold,
             )
         }
         "cosmic" -> if (darkTheme) {
@@ -267,9 +255,6 @@ fun Earth616RoadmapTheme(
                 onPrimary = DarkCosmicOn,
                 primaryContainer = DarkCosmicContainer,
                 onPrimaryContainer = DarkOnCosmicContainer,
-                secondaryContainer = DarkCosmicContainer,
-                onSecondaryContainer = DarkOnCosmicContainer,
-                surfaceTint = DarkCosmic,
             )
         } else {
             baseScheme.copy(
@@ -277,9 +262,6 @@ fun Earth616RoadmapTheme(
                 onPrimary = Color.White,
                 primaryContainer = PaperCosmicContainer,
                 onPrimaryContainer = PaperOnCosmicContainer,
-                secondaryContainer = PaperCosmicContainer,
-                onSecondaryContainer = PaperOnCosmicContainer,
-                surfaceTint = PaperCosmic,
             )
         }
         "emerald" -> if (darkTheme) {
@@ -288,9 +270,6 @@ fun Earth616RoadmapTheme(
                 onPrimary = DarkEmeraldOn,
                 primaryContainer = DarkEmeraldContainer,
                 onPrimaryContainer = DarkOnEmeraldContainer,
-                secondaryContainer = DarkEmeraldContainer,
-                onSecondaryContainer = DarkOnEmeraldContainer,
-                surfaceTint = DarkEmerald,
             )
         } else {
             baseScheme.copy(
@@ -298,9 +277,6 @@ fun Earth616RoadmapTheme(
                 onPrimary = Color.White,
                 primaryContainer = PaperEmeraldContainer,
                 onPrimaryContainer = PaperOnEmeraldContainer,
-                secondaryContainer = PaperEmeraldContainer,
-                onSecondaryContainer = PaperOnEmeraldContainer,
-                surfaceTint = PaperEmerald,
             )
         }
         "violet" -> if (darkTheme) {
@@ -309,9 +285,6 @@ fun Earth616RoadmapTheme(
                 onPrimary = DarkVioletOn,
                 primaryContainer = DarkVioletContainer,
                 onPrimaryContainer = DarkOnVioletContainer,
-                secondaryContainer = DarkVioletContainer,
-                onSecondaryContainer = DarkOnVioletContainer,
-                surfaceTint = DarkViolet,
             )
         } else {
             baseScheme.copy(
@@ -319,22 +292,9 @@ fun Earth616RoadmapTheme(
                 onPrimary = Color.White,
                 primaryContainer = PaperVioletContainer,
                 onPrimaryContainer = PaperOnVioletContainer,
-                secondaryContainer = PaperVioletContainer,
-                onSecondaryContainer = PaperOnVioletContainer,
-                surfaceTint = PaperViolet,
             )
         }
-        else -> if (darkTheme) {
-            baseScheme.copy(
-                secondaryContainer = DarkCrimsonContainer,
-                onSecondaryContainer = DarkOnCrimsonContainer,
-            )
-        } else {
-            baseScheme.copy(
-                secondaryContainer = PaperCrimsonContainer,
-                onSecondaryContainer = PaperOnCrimsonContainer,
-            )
-        }
+        else -> baseScheme
     }
 
     val scheme = if (amoledDark && darkTheme && !highContrast) {
@@ -356,9 +316,9 @@ fun Earth616RoadmapTheme(
             bodyLarge = ExpressiveTypography.bodyLarge.copy(
                 fontFamily = FontFamily.SansSerif,
                 fontWeight = FontWeight.Normal,
-                fontSize = 16.sp,
-                lineHeight = 27.sp,
-                letterSpacing = 0.6.sp,
+                fontSize = 14.sp,
+                lineHeight = 24.sp,
+                letterSpacing = 0.55.sp,
             ),
             bodyMedium = ExpressiveTypography.bodyMedium.copy(
                 fontFamily = FontFamily.SansSerif,
@@ -375,7 +335,7 @@ fun Earth616RoadmapTheme(
     val baseDensity = LocalDensity.current
     val scaledDensity = Density(
         density = baseDensity.density,
-        fontScale = baseDensity.fontScale * fontScale.coerceIn(0.9f, 1.4f),
+        fontScale = baseDensity.fontScale * fontScale.coerceIn(0.9f, 1.3f),
     )
     val pressIndication = remember(darkTheme) {
         ExpressivePressIndication(if (darkTheme) Color.White else Color.Black)

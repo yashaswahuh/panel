@@ -343,4 +343,20 @@ class CatalogSearchTest {
         assertTrue("Expected uncannyScore < 35, was $uncannyScore", uncannyScore < 35)
         assertTrue("Expected tpbScore < 35, was $tpbScore", tpbScore < 35)
     }
+
+    @Test
+    fun comicDownloadFileValidationAcceptsArchivesAndBlocksExecutables() {
+        assertTrue(isAllowedComicFile("https://example.com/Spider-Man_01.cbz"))
+        assertTrue(isAllowedComicFile("https://example.com/Batman.cbr?token=abc"))
+        assertTrue(isAllowedComicFile("issue.zip"))
+        assertTrue(isAllowedComicFile("graphic_novel.pdf"))
+        assertTrue(isAllowedComicFile("content://provider/doc/123", "application/vnd.comicbook+zip"))
+
+        assertFalse(isAllowedComicFile("https://evil.com/app.apk"))
+        assertFalse(isAllowedComicFile("https://evil.com/setup.exe"))
+        assertFalse(isAllowedComicFile("script.sh"))
+        assertFalse(isAllowedComicFile("page.html"))
+        assertFalse(isAllowedComicFile("https://example.com/unknown_no_ext"))
+        assertFalse(isAllowedComicFile("unknown", "application/octet-stream"))
+    }
 }

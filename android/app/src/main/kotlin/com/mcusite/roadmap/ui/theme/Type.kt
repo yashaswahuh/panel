@@ -10,12 +10,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.mcusite.roadmap.R
 
-@OptIn(ExperimentalTextApi::class)
-val DisplayFontFamily = FontFamily(
-    Font(R.font.barlow_condensed_extrabold, FontWeight.ExtraBold),
-    Font(R.font.barlow_condensed_extrabold, FontWeight.Black),
-)
-
+// Single sans family (Plus Jakarta Sans) with 4 core sizes & 2 weights (Normal, SemiBold).
 @OptIn(ExperimentalTextApi::class)
 val BodyFontFamily = FontFamily(
     Font(
@@ -26,7 +21,7 @@ val BodyFontFamily = FontFamily(
     Font(
         R.font.plus_jakarta_sans,
         weight = FontWeight.Medium,
-        variationSettings = FontVariation.Settings(FontVariation.weight(500)),
+        variationSettings = FontVariation.Settings(FontVariation.weight(400)),
     ),
     Font(
         R.font.plus_jakarta_sans,
@@ -36,119 +31,91 @@ val BodyFontFamily = FontFamily(
     Font(
         R.font.plus_jakarta_sans,
         weight = FontWeight.Bold,
-        variationSettings = FontVariation.Settings(FontVariation.weight(700)),
+        variationSettings = FontVariation.Settings(FontVariation.weight(600)),
     ),
     Font(
         R.font.plus_jakarta_sans,
         weight = FontWeight.ExtraBold,
-        variationSettings = FontVariation.Settings(FontVariation.weight(800)),
+        variationSettings = FontVariation.Settings(FontVariation.weight(600)),
     ),
 )
 
+// Monospace reserved strictly for tiny metadata (page counts, issue numbers, dates, counters).
 @OptIn(ExperimentalTextApi::class)
 val MonoFontFamily = FontFamily(
     Font(
         R.font.jetbrains_mono,
-        weight = FontWeight.Medium,
-        variationSettings = FontVariation.Settings(FontVariation.weight(500)),
+        weight = FontWeight.Normal,
+        variationSettings = FontVariation.Settings(FontVariation.weight(400)),
     ),
     Font(
         R.font.jetbrains_mono,
-        weight = FontWeight.Bold,
-        variationSettings = FontVariation.Settings(FontVariation.weight(700)),
+        weight = FontWeight.SemiBold,
+        variationSettings = FontVariation.Settings(FontVariation.weight(600)),
     ),
 )
 
+// 4 core sizes: Title (22sp), Section Header (16sp), Body (14sp), Caption (12sp)
+private val TitleStyle = TextStyle(
+    fontFamily = BodyFontFamily,
+    fontWeight = FontWeight.SemiBold,
+    fontSize = 22.sp,
+    lineHeight = 28.sp,
+    letterSpacing = (-0.2).sp,
+)
+
+private val SectionStyle = TextStyle(
+    fontFamily = BodyFontFamily,
+    fontWeight = FontWeight.SemiBold,
+    fontSize = 16.sp,
+    lineHeight = 22.sp,
+    letterSpacing = 0.sp,
+)
+
+private val BodyStyle = TextStyle(
+    fontFamily = BodyFontFamily,
+    fontWeight = FontWeight.Normal,
+    fontSize = 14.sp,
+    lineHeight = 20.sp,
+    letterSpacing = 0.1.sp,
+)
+
+private val BodyStrongStyle = TextStyle(
+    fontFamily = BodyFontFamily,
+    fontWeight = FontWeight.SemiBold,
+    fontSize = 14.sp,
+    lineHeight = 20.sp,
+    letterSpacing = 0.1.sp,
+)
+
+private val CaptionStyle = TextStyle(
+    fontFamily = BodyFontFamily,
+    fontWeight = FontWeight.Normal,
+    fontSize = 12.sp,
+    lineHeight = 16.sp,
+    letterSpacing = 0.2.sp,
+)
+
+private val CaptionStrongStyle = TextStyle(
+    fontFamily = BodyFontFamily,
+    fontWeight = FontWeight.SemiBold,
+    fontSize = 12.sp,
+    lineHeight = 16.sp,
+    letterSpacing = 0.2.sp,
+)
+
 val ExpressiveTypography = Typography(
-    displaySmall = TextStyle(
-        fontFamily = DisplayFontFamily,
-        fontWeight = FontWeight.ExtraBold,
-        fontSize = 36.sp,
-        lineHeight = 38.sp,
-        letterSpacing = 0.2.sp,
-    ),
-    headlineLarge = TextStyle(
-        fontFamily = BodyFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 30.sp,
-        lineHeight = 36.sp,
-        letterSpacing = (-0.25).sp,
-    ),
-    headlineMedium = TextStyle(
-        fontFamily = BodyFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 26.sp,
-        lineHeight = 32.sp,
-        letterSpacing = (-0.15).sp,
-    ),
-    headlineSmall = TextStyle(
-        fontFamily = BodyFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
-        letterSpacing = 0.sp,
-    ),
-    titleLarge = TextStyle(
-        fontFamily = BodyFontFamily,
-        fontWeight = FontWeight.ExtraBold,
-        fontSize = 18.sp,
-        lineHeight = 24.sp,
-        letterSpacing = 0.sp,
-    ),
-    titleMedium = TextStyle(
-        fontFamily = BodyFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 16.sp,
-        lineHeight = 22.sp,
-        letterSpacing = 0.1.sp,
-    ),
-    titleSmall = TextStyle(
-        fontFamily = BodyFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-        letterSpacing = 0.1.sp,
-    ),
-    bodyLarge = TextStyle(
-        fontFamily = BodyFontFamily,
-        fontWeight = FontWeight.Normal,
-        fontSize = 16.sp,
-        lineHeight = 24.sp,
-        letterSpacing = 0.15.sp,
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = BodyFontFamily,
-        fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-        letterSpacing = 0.1.sp,
-    ),
-    bodySmall = TextStyle(
-        fontFamily = BodyFontFamily,
-        fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 17.sp,
-        letterSpacing = 0.15.sp,
-    ),
-    labelLarge = TextStyle(
-        fontFamily = BodyFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
-        letterSpacing = 0.2.sp,
-    ),
-    labelMedium = TextStyle(
-        fontFamily = BodyFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 11.sp,
-        lineHeight = 15.sp,
-        letterSpacing = 0.35.sp,
-    ),
-    labelSmall = TextStyle(
-        fontFamily = BodyFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 11.sp,
-        lineHeight = 15.sp,
-        letterSpacing = 0.2.sp,
-    ),
+    displaySmall = TitleStyle,
+    headlineLarge = TitleStyle,
+    headlineMedium = TitleStyle,
+    headlineSmall = TitleStyle,
+    titleLarge = SectionStyle,
+    titleMedium = SectionStyle,
+    titleSmall = BodyStrongStyle,
+    bodyLarge = BodyStyle,
+    bodyMedium = BodyStyle,
+    bodySmall = CaptionStyle,
+    labelLarge = BodyStrongStyle,
+    labelMedium = CaptionStrongStyle,
+    labelSmall = CaptionStrongStyle,
 )

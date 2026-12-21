@@ -211,6 +211,8 @@ fun MilestoneDetailContent(
     onOpenIssue: (ResolvedIssue) -> Unit,
     onOpenSettings: () -> Unit,
     onFeedback: (String) -> Unit,
+    localMatch: ComicLibraryEntry? = null,
+    onReadLocalComic: ((ComicLibraryEntry) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -346,6 +348,20 @@ fun MilestoneDetailContent(
             modifier = Modifier.padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (localMatch != null && onReadLocalComic != null) {
+                Button(
+                    onClick = { onReadLocalComic(localMatch) },
+                    shape = CircleShape,
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                ) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (localMatch.currentPage > 0) "Open in Reader (Page ${localMatch.currentPage + 1})" else "Open in Reader",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 Button(
                     onClick = {
@@ -567,6 +583,9 @@ fun IssueDetailContent(
     onFeedback: (String) -> Unit,
     onReadLocalComic: ((ComicLibraryEntry) -> Unit)? = null,
     onRematchLocalComic: ((ComicLibraryEntry) -> Unit)? = null,
+    isMarkedRead: Boolean = false,
+    onToggleMarkRead: (() -> Unit)? = null,
+    onAddToPullList: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val localEntry = target.localEntry
@@ -741,6 +760,40 @@ fun IssueDetailContent(
             modifier = Modifier.padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (localEntry == null && (onAddToPullList != null || onToggleMarkRead != null)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (onAddToPullList != null) {
+                        FilledTonalButton(
+                            onClick = onAddToPullList,
+                            shape = CircleShape,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Pull List", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                    if (onToggleMarkRead != null) {
+                        OutlinedButton(
+                            onClick = onToggleMarkRead,
+                            shape = CircleShape,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                if (isMarkedRead) Icons.Filled.Check else Icons.Filled.RadioButtonUnchecked,
+                                contentDescription = null,
+                                tint = if (isMarkedRead) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isMarkedRead) "Read" else "Mark Read", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
+            }
             // Prominent Read Now hero CTA for local library comics
             if (localEntry != null && onReadLocalComic != null) {
                 ExpressiveGroupedCard(

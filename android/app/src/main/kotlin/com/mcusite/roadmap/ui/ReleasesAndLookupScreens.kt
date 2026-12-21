@@ -1,20 +1,26 @@
 package com.mcusite.roadmap.ui
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,20 +29,32 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -49,17 +67,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import com.mcusite.roadmap.COMIC_PUBLISHERS
 import com.mcusite.roadmap.Catalog
 import com.mcusite.roadmap.ComicSource
 import com.mcusite.roadmap.FEATURED_COMIC_RUNS
@@ -68,38 +85,60 @@ import com.mcusite.roadmap.LookupItem
 import com.mcusite.roadmap.MarvelApi
 import com.mcusite.roadmap.Milestone
 import com.mcusite.roadmap.ReleaseItem
-import com.mcusite.roadmap.decodeBase64Cover
 import com.mcusite.roadmap.openOrDownloadSourceUrl
 import com.mcusite.roadmap.openUrl
 import com.mcusite.roadmap.triggerComicSource
+import com.mcusite.roadmap.ui.theme.MonoFontFamily
+import com.mcusite.roadmap.ui.theme.PanelColors
+import com.mcusite.roadmap.ui.theme.PanelMotion
+import com.mcusite.roadmap.ui.theme.PanelShapes
+import com.mcusite.roadmap.ui.theme.PanelSpacing
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
+private val SUPPORTED_PUBLISHERS = listOf("marvel", "dc", "dark_horse", "image")
+
+// ---------------------------------------------------------------------------
+// STAGE 3: RELEASES
+// ---------------------------------------------------------------------------
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun ReleasesScreen(
     sources: List<ComicSource>,
-    favoritePublishers: Set<String> = setOf("marvel", "dc", "dark_horse", "image"),
+    favoritePublishers: Set<String> = SUPPORTED_PUBLISHERS.toSet(),
+    readIds: Set<String> = emptySet(),
     onOpenIssueDetail: (ReleaseItem) -> Unit,
+    onAddToPullList: (ReleaseItem) -> Unit = {},
+    onToggleMarkRead: (ReleaseItem) -> Unit = {},
     onFeedback: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val reduceMotion = PanelMotion.rememberReduceMotion()
     val cal = remember { Calendar.getInstance() }
     var year by remember { mutableIntStateOf(cal.get(Calendar.YEAR)) }
     var monthIndex by remember { mutableIntStateOf(cal.get(Calendar.MONTH)) }
+
     var formatFilter by remember { mutableStateOf("all") } // all | single | collection
-    var pubFilter by remember { mutableStateOf("all") }
+    var selectedPublishers by remember {
+        val init = favoritePublishers.filter { it in SUPPORTED_PUBLISHERS }.toSet()
+        mutableStateOf(if (init.isEmpty()) SUPPORTED_PUBLISHERS.toSet() else init)
+    }
+    var showFilterSheet by remember { mutableStateOf(false) }
+    var showSearch by remember { mutableStateOf(false) }
     var titleFilter by remember { mutableStateOf("") }
+    var quickActionTarget by remember { mutableStateOf<ReleaseItem?>(null) }
+
     var items by remember { mutableStateOf<List<ReleaseItem>>(emptyList()) }
     var continueToken by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    val publisherMap = remember { COMIC_PUBLISHERS.associateBy { it.id } }
-    val activeReleasePubs = remember(favoritePublishers) {
-        val supported = setOf("marvel", "dc", "image", "dark_horse")
-        favoritePublishers.filter { it in supported }.ifEmpty { listOf("marvel") }
-    }
+    val activeFilterCount = (if (formatFilter != "all") 1 else 0) +
+        (if (selectedPublishers.size < SUPPORTED_PUBLISHERS.size) 1 else 0)
 
     fun load(append: Boolean) {
         scope.launch {
@@ -110,7 +149,7 @@ fun ReleasesScreen(
                     year = year,
                     monthIndex = monthIndex,
                     continueToken = if (append) continueToken else null,
-                    favoritePublishers = activeReleasePubs.toSet(),
+                    favoritePublishers = selectedPublishers.ifEmpty { SUPPORTED_PUBLISHERS.toSet() },
                 )
                 items = if (append) items + list else list
                 continueToken = next
@@ -122,13 +161,13 @@ fun ReleasesScreen(
         }
     }
 
-    LaunchedEffect(year, monthIndex, activeReleasePubs) {
+    LaunchedEffect(year, monthIndex, selectedPublishers) {
         load(append = false)
     }
 
     val colRegex = remember { Regex("\\b(TPB|HC|Omnibus|Epic Collection|Compendium)\\b", RegexOption.IGNORE_CASE) }
-    val dlSource = remember(sources) { sources.firstOrNull { it.enabled && it.isDirectDownload } }
-    val filtered = remember(items, titleFilter, formatFilter, pubFilter) {
+    val dlSource = remember(sources) { sources.firstOrNull { it.enabled && it.isDirectDownload } ?: sources.firstOrNull { it.enabled } }
+    val filtered = remember(items, titleFilter, formatFilter, selectedPublishers) {
         val q = titleFilter.trim().lowercase()
         items.filter { rel ->
             val isCol = colRegex.containsMatchIn(rel.title)
@@ -137,7 +176,7 @@ fun ReleasesScreen(
                 "collection" -> isCol
                 else -> true
             }
-            val pubOk = pubFilter == "all" || rel.publisherId == pubFilter
+            val pubOk = selectedPublishers.isEmpty() || rel.publisherId in selectedPublishers
             val qOk = q.isEmpty() || rel.title.lowercase().contains(q)
             fmtOk && pubOk && qOk
         }
@@ -146,271 +185,470 @@ fun ReleasesScreen(
     val listState = rememberLazyListState()
     val showScrollTop by remember { derivedStateOf { listState.firstVisibleItemIndex > 3 } }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Slim sticky header
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            tonalElevation = 0.dp,
+            modifier = Modifier.fillMaxWidth(),
         ) {
-        item(key = "rel_controls") {
-            ExpressiveGroupedCard(
-                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            ) {
+            Column {
                 Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = PanelSpacing.sm, vertical = PanelSpacing.xs),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Surface(
+                    IconButton(
                         onClick = {
                             if (monthIndex == 0) { monthIndex = 11; year -= 1 } else { monthIndex -= 1 }
                         },
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.size(42.dp),
+                        modifier = Modifier.size(PanelSpacing.touchTarget),
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Previous month", modifier = Modifier.size(18.dp))
-                        }
-                    }
-
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            "PULL LIST · ${filtered.size} TITLES",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Previous month",
+                            tint = MaterialTheme.colorScheme.onSurface,
                         )
-                        Text("${MarvelApi.MONTHS[monthIndex]} $year", style = MaterialTheme.typography.headlineSmall)
                     }
 
-                    Surface(
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = "${MarvelApi.MONTHS[monthIndex]} $year",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = "Pull list: ${filtered.size} titles",
+                            fontFamily = MonoFontFamily,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+
+                    IconButton(
                         onClick = {
                             if (monthIndex == 11) { monthIndex = 0; year += 1 } else { monthIndex += 1 }
                         },
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.size(42.dp),
+                        modifier = Modifier.size(PanelSpacing.touchTarget),
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Next month", modifier = Modifier.size(18.dp))
-                        }
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = "Next month",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
                     }
-                }
 
-                ExpressiveConnectedButtonGroup(
-                    items = listOf("all", "single", "collection"),
-                    selectedItem = formatFilter,
-                    onSelect = { formatFilter = it },
-                    label = { code ->
-                        when (code) {
-                            "single" -> "Singles"
-                            "collection" -> "Collections"
-                            else -> "All"
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                ExpressiveSearchPill(
-                    value = titleFilter,
-                    onValueChange = { titleFilter = it },
-                    placeholder = "Filter this month's releases",
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                if (activeReleasePubs.size > 1) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item {
-                            FilterChip(
-                                selected = pubFilter == "all",
-                                onClick = { pubFilter = "all" },
-                                shape = CircleShape,
-                                label = { Text("All Publishers", fontSize = 11.sp) },
-                            )
-                        }
-                        items(activeReleasePubs, key = { it }) { pubId ->
-                            val pub = publisherMap[pubId]
-                            FilterChip(
-                                selected = pubFilter == pubId,
-                                onClick = { pubFilter = pubId },
-                                shape = CircleShape,
-                                label = { Text(pub?.shortName ?: pubId.uppercase(), fontSize = 11.sp) },
+                    IconButton(
+                        onClick = { showFilterSheet = true },
+                        modifier = Modifier.size(PanelSpacing.touchTarget),
+                    ) {
+                        BadgedBox(
+                            badge = {
+                                if (activeFilterCount > 0) {
+                                    Badge(containerColor = MaterialTheme.colorScheme.primary) {
+                                        Text("$activeFilterCount", fontSize = 10.sp)
+                                    }
+                                }
+                            },
+                        ) {
+                            Icon(
+                                Icons.Filled.FilterList,
+                                contentDescription = "Filter releases",
+                                tint = if (activeFilterCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                             )
                         }
                     }
+
+                    IconButton(
+                        onClick = {
+                            showSearch = !showSearch
+                            if (!showSearch) titleFilter = ""
+                        },
+                        modifier = Modifier.size(PanelSpacing.touchTarget),
+                    ) {
+                        Icon(
+                            if (showSearch) Icons.Filled.Close else Icons.Filled.Search,
+                            contentDescription = if (showSearch) "Close search" else "Search releases",
+                            tint = if (showSearch) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                 }
+
+                AnimatedVisibility(
+                    visible = showSearch,
+                    enter = fadeIn(PanelMotion.easeOutFast(reduceMotion)) + expandVertically(PanelMotion.easeOutFast(reduceMotion)),
+                    exit = fadeOut(PanelMotion.easeOutFast(reduceMotion)) + shrinkVertically(PanelMotion.easeOutFast(reduceMotion)),
+                ) {
+                    ExpressiveSearchPill(
+                        value = titleFilter,
+                        onValueChange = { titleFilter = it },
+                        placeholder = "Filter this month's releases",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = PanelSpacing.screenPadding, vertical = PanelSpacing.sm),
+                    )
+                }
+
+                HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
             }
         }
 
-        if (loading && items.isEmpty()) {
-            item {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(40.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    ExpressiveLoadingIndicator(size = 52.dp)
-                }
-            }
-        } else if (error != null && items.isEmpty()) {
-            item {
-                ExpressiveGroupedCard {
-                    Text("Could not reach Marvel Database: $error", style = MaterialTheme.typography.bodyMedium)
-                    Button(onClick = { openUrl(context, "https://www.marvel.com/comics/calendar") }, shape = CircleShape) {
-                        Text("Open Marvel.com Calendar ↗", fontSize = 12.sp)
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = PanelSpacing.screenPadding,
+                    end = PanelSpacing.screenPadding,
+                    top = PanelSpacing.md,
+                    bottom = 88.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(PanelSpacing.md),
+            ) {
+                when {
+                    loading && items.isEmpty() -> {
+                        items(3, key = { "sk_row_$it" }) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                repeat(3) {
+                                    PanelCoverSkeleton(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
                     }
-                }
-            }
-        } else {
-            val pairs = filtered.chunked(2)
-            items(pairs, key = { it.first().title }) { pair ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(IntrinsicSize.Max),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    pair.forEach { rel ->
-                        val isCollection = colRegex.containsMatchIn(rel.title)
-                        Surface(
-                            onClick = { onOpenIssueDetail(rel) },
-                            shape = RoundedCornerShape(22.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight(),
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(9.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    error != null && items.isEmpty() -> {
+                        item(key = "rel_error") {
+                            PanelErrorState(
+                                message = error!!,
+                                onRetry = { load(append = false) },
+                                secondaryLabel = "Calendar ↗",
+                                onSecondary = { openUrl(context, "https://www.marvel.com/comics/calendar") },
+                            )
+                        }
+                    }
+                    filtered.isEmpty() -> {
+                        item(key = "rel_empty") {
+                            PanelEmptyState(
+                                icon = Icons.Filled.Search,
+                                title = "No matching releases",
+                                message = "Try clearing your search or enabling more publishers in Filters.",
+                                primaryLabel = "Reset Filters",
+                                onPrimary = {
+                                    formatFilter = "all"
+                                    titleFilter = ""
+                                    selectedPublishers = SUPPORTED_PUBLISHERS.toSet()
+                                },
+                            )
+                        }
+                    }
+                    else -> {
+                        val rows = filtered.chunked(3)
+                        items(rows, key = { it.first().let { r -> "${r.publisherId}_${r.title}" } }) { rowItems ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .aspectRatio(2f / 3f)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                                ) {
-                                    if (rel.thumb != null) {
-                                        AsyncImage(
-                                            model = rel.thumb,
-                                            contentDescription = rel.title,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize(),
-                                        )
-                                    } else {
-                                        Text(
-                                            "No Cover",
-                                            fontSize = 11.sp,
-                                            modifier = Modifier.align(Alignment.Center),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-
-                                    Box(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .align(Alignment.BottomCenter)
-                                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC0A0A0F)))),
-                                    )
-
-                                    Surface(
-                                        color = Color(0xCC0A0A0F),
-                                        shape = CircleShape,
+                                rowItems.forEach { rel ->
+                                    val isCol = colRegex.containsMatchIn(rel.title)
+                                    val relKey = "rel:${rel.publisherId}:${rel.title}"
+                                    val isRead = relKey in readIds
+                                    Column(
                                         modifier = Modifier
-                                            .align(Alignment.TopStart)
-                                            .padding(6.dp),
+                                            .weight(1f)
+                                            .clip(PanelShapes.card)
+                                            .combinedClickable(
+                                                onClick = { onOpenIssueDetail(rel) },
+                                                onLongClick = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    quickActionTarget = rel
+                                                },
+                                            ),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
-                                        val pubShort = publisherMap[rel.publisherId]?.shortName
-                                        Text(
-                                            text = listOfNotNull(pubShort, if (isCollection) "TPB" else "SINGLE").joinToString(" · "),
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (isCollection) MaterialTheme.colorScheme.secondary else Color.White,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                        )
-                                    }
-
-                                    if (dlSource != null) {
-                                        Surface(
-                                            onClick = {
-                                                if (dlSource.id == "getcomics" || dlSource.id == "comics_codes") {
-                                                    scope.launch {
-                                                        onFeedback("Finding ${dlSource.name} page…")
-                                                        val resolved = MarvelApi.resolveSourcePageUrl(dlSource, rel.title, null)
-                                                        openOrDownloadSourceUrl(context, dlSource, rel.title, resolved, onFeedback)
-                                                    }
-                                                } else {
-                                                    triggerComicSource(context, dlSource, rel.title, onFeedback)
-                                                }
-                                            },
-                                            color = MaterialTheme.colorScheme.primary,
-                                            shape = CircleShape,
+                                        Box(
                                             modifier = Modifier
-                                                .align(Alignment.BottomEnd)
-                                                .padding(6.dp),
+                                                .fillMaxWidth()
+                                                .aspectRatio(2f / 3f)
+                                                .clip(PanelShapes.card)
+                                                .background(MaterialTheme.colorScheme.surfaceVariant),
                                         ) {
-                                            Icon(
-                                                Icons.Filled.Download,
-                                                contentDescription = "Download from ${dlSource.name}",
-                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                            if (!rel.thumb.isNullOrBlank()) {
+                                                AsyncImage(
+                                                    model = rel.thumb,
+                                                    contentDescription = rel.title,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                            }
+                                            // Small corner badge (dot + compact label)
+                                            Surface(
+                                                color = Color(0xCC0E0E11),
+                                                shape = PanelShapes.thumb,
                                                 modifier = Modifier
-                                                    .padding(6.dp)
-                                                    .size(14.dp),
-                                            )
+                                                    .align(Alignment.TopStart)
+                                                    .padding(5.dp),
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                ) {
+                                                    Box(
+                                                        Modifier
+                                                            .size(5.dp)
+                                                            .clip(CircleShape)
+                                                            .background(PanelColors.publisherColor(rel.publisherId)),
+                                                    )
+                                                    Text(
+                                                        text = if (isCol) "TPB" else "SINGLE",
+                                                        fontFamily = MonoFontFamily,
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = Color.White,
+                                                        maxLines = 1,
+                                                    )
+                                                }
+                                            }
+                                            if (isRead) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(5.dp)
+                                                        .size(20.dp)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.primary),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Icon(
+                                                        Icons.Filled.Check,
+                                                        contentDescription = "Read",
+                                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                                        modifier = Modifier.size(12.dp),
+                                                    )
+                                                }
+                                            }
                                         }
+                                        Text(
+                                            text = rel.title,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onBackground,
+                                            minLines = 2,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
                                     }
                                 }
-                                Text(
-                                    rel.title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    minLines = 2,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
+                                repeat(3 - rowItems.size) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+
+                        if (continueToken != null && titleFilter.isBlank()) {
+                            item(key = "rel_load_more") {
+                                PanelSecondaryButton(
+                                    text = if (loading) "Loading…" else "Load More",
+                                    onClick = { load(append = true) },
+                                    enabled = !loading,
+                                    modifier = Modifier.fillMaxWidth(),
                                 )
                             }
                         }
                     }
-                    if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
 
-            if (continueToken != null && titleFilter.isBlank()) {
-                item {
-                    FilledTonalButton(
-                        onClick = { load(append = true) },
-                        enabled = !loading,
-                        shape = CircleShape,
-                        modifier = Modifier.fillMaxWidth(),
+            ScrollToTopPill(
+                visible = showScrollTop,
+                onClick = { scope.launch { listState.animateScrollToItem(0) } },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = PanelSpacing.lg, bottom = 80.dp),
+            )
+        }
+    }
+
+    if (showFilterSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showFilterSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            shape = PanelShapes.sheet,
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = PanelSpacing.screenPadding)
+                    .padding(bottom = PanelSpacing.xl),
+                verticalArrangement = Arrangement.spacedBy(PanelSpacing.lg),
+            ) {
+                Text("Filter Releases", style = MaterialTheme.typography.titleLarge)
+
+                Column(verticalArrangement = Arrangement.spacedBy(PanelSpacing.sm)) {
+                    Text("Type", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(PanelSpacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(PanelSpacing.sm),
                     ) {
-                        Text(if (loading) "Loading…" else "Load More Releases", fontWeight = FontWeight.Bold)
+                        listOf("all" to "All", "single" to "Singles", "collection" to "Collections").forEach { (code, label) ->
+                            PanelChip(
+                                label = label,
+                                selected = formatFilter == code,
+                                onClick = { formatFilter = code },
+                            )
+                        }
                     }
                 }
+
+                Column(verticalArrangement = Arrangement.spacedBy(PanelSpacing.sm)) {
+                    Text("Publishers", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(PanelSpacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(PanelSpacing.sm),
+                    ) {
+                        SUPPORTED_PUBLISHERS.forEach { pubId ->
+                            val selected = pubId in selectedPublishers
+                            PanelChip(
+                                label = PanelColors.publisherLabel(pubId),
+                                selected = selected,
+                                leadingDotColor = PanelColors.publisherColor(pubId),
+                                onClick = {
+                                    selectedPublishers = if (selected && selectedPublishers.size > 1) {
+                                        selectedPublishers - pubId
+                                    } else {
+                                        selectedPublishers + pubId
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(PanelSpacing.md),
+                ) {
+                    PanelSecondaryButton(
+                        text = "Reset",
+                        onClick = {
+                            formatFilter = "all"
+                            selectedPublishers = SUPPORTED_PUBLISHERS.toSet()
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    PanelPrimaryButton(
+                        text = "Done",
+                        onClick = { showFilterSheet = false },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
-        }
+    }
 
-        ScrollToTopPill(
-            visible = showScrollTop,
-            onClick = { scope.launch { listState.animateScrollToItem(0) } },
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 16.dp, bottom = 96.dp),
-        )
+    quickActionTarget?.let { rel ->
+        val relKey = "rel:${rel.publisherId}:${rel.title}"
+        val isRead = relKey in readIds
+        ModalBottomSheet(
+            onDismissRequest = { quickActionTarget = null },
+            shape = PanelShapes.sheet,
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = PanelSpacing.screenPadding)
+                    .padding(bottom = PanelSpacing.xl),
+                verticalArrangement = Arrangement.spacedBy(PanelSpacing.xs),
+            ) {
+                Text(
+                    text = rel.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(bottom = PanelSpacing.sm),
+                )
+                QuickActionRow(Icons.AutoMirrored.Filled.PlaylistAdd, "Add to Pull List") {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onAddToPullList(rel)
+                    quickActionTarget = null
+                }
+                QuickActionRow(Icons.Filled.Download, "Find & Download") {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    quickActionTarget = null
+                    if (dlSource != null) {
+                        if (dlSource.id == "getcomics" || dlSource.id == "comics_codes") {
+                            scope.launch {
+                                onFeedback("Finding ${dlSource.name} page…")
+                                val resolved = MarvelApi.resolveSourcePageUrl(dlSource, rel.title, null)
+                                openOrDownloadSourceUrl(context, dlSource, rel.title, resolved, onFeedback)
+                            }
+                        } else {
+                            triggerComicSource(context, dlSource, rel.title, onFeedback)
+                        }
+                    } else {
+                        onOpenIssueDetail(rel)
+                    }
+                }
+                QuickActionRow(Icons.Filled.Check, if (isRead) "Mark as unread" else "Mark as read") {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onToggleMarkRead(rel)
+                    quickActionTarget = null
+                }
+            }
+        }
     }
 }
 
 @Composable
+private fun QuickActionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        color = Color.Transparent,
+        shape = PanelShapes.card,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = PanelSpacing.touchTarget),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = PanelSpacing.md, vertical = PanelSpacing.md),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(PanelSpacing.md),
+        ) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+            Text(label, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// STAGE 4: SEARCH
+// ---------------------------------------------------------------------------
+
+private data class SearchSourceOption(val id: String, val label: String, val publisherId: String?)
+
+private val SEARCH_SOURCES = listOf(
+    SearchSourceOption("fandom", "Marvel", "marvel"),
+    SearchSourceOption("dc", "DC DB", "dc"),
+    SearchSourceOption("image", "Image", "image"),
+    SearchSourceOption("dark_horse", "Dark Horse", "dark_horse"),
+    SearchSourceOption("wiki", "Wiki", null),
+)
+
+@Composable
 fun LookupScreen(
     catalog: Catalog,
-    favoritePublishers: Set<String> = setOf("marvel", "dc", "dark_horse", "image"),
+    favoritePublishers: Set<String> = SUPPORTED_PUBLISHERS.toSet(),
     query: String,
     source: String,
     results: List<LookupItem>,
@@ -428,292 +666,340 @@ fun LookupScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-
     val listState = rememberLazyListState()
     val showScrollTop by remember { derivedStateOf { listState.firstVisibleItemIndex > 3 } }
-    val publisherMap = remember { COMIC_PUBLISHERS.associateBy { it.id } }
-    val exploreFeaturedRuns = remember(favoritePublishers) {
-        val chosen = FEATURED_COMIC_RUNS.filter { it.publisherId in favoritePublishers }
-        (if (chosen.isNotEmpty()) chosen else FEATURED_COMIC_RUNS).take(8)
+    var showSourceMenu by remember { mutableStateOf(false) }
+
+    val activeSourceOption = remember(source) {
+        SEARCH_SOURCES.find { it.id == source } ?: SEARCH_SOURCES.first()
+    }
+
+    // Debounced live search (300ms)
+    LaunchedEffect(query, source) {
+        val trimmed = query.trim()
+        if (trimmed.length >= 2) {
+            delay(300)
+            onSearch(trimmed)
+        }
+    }
+
+    // Filter Iconic Runs strictly to the selected source/publisher
+    val exploreFeaturedRuns = remember(source, favoritePublishers) {
+        val targetPub = activeSourceOption.publisherId
+        if (targetPub != null) {
+            FEATURED_COMIC_RUNS.filter { it.publisherId == targetPub }
+        } else {
+            val chosen = FEATURED_COMIC_RUNS.filter { it.publisherId in favoritePublishers }
+            chosen.ifEmpty { FEATURED_COMIC_RUNS }
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(
+                start = PanelSpacing.screenPadding,
+                end = PanelSpacing.screenPadding,
+                top = PanelSpacing.sm,
+                bottom = 88.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(PanelSpacing.md),
         ) {
-        item(key = "lookup_controls") {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    "Search",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-
-                ExpressiveConnectedButtonGroup(
-                    items = listOf("fandom", "dc", "image", "wiki"),
-                    selectedItem = source,
-                    onSelect = onSourceChange,
-                    label = {
-                        when (it) {
-                            "fandom" -> "Marvel"
-                            "dc" -> "DC DB"
-                            "image" -> "Image"
-                            else -> "Wiki"
-                        }
-                    },
+            item(key = "lookup_bar") {
+                ExpressiveSearchPill(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    placeholder = "Search issues, series, or characters",
+                    onSearch = { if (query.isNotBlank()) onSearch(query) },
                     modifier = Modifier.fillMaxWidth(),
-                )
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ExpressiveSearchPill(
-                        value = query,
-                        onValueChange = onQueryChange,
-                        placeholder = "Search issues, characters, or events",
-                        modifier = Modifier.weight(1f),
-                        onSearch = { onSearch(query) },
-                    )
-                    Button(
-                        onClick = { onSearch(query) },
-                        shape = CircleShape,
-                        modifier = Modifier.height(50.dp),
-                    ) {
-                        Text("Go", fontWeight = FontWeight.ExtraBold)
-                    }
-                }
-
-                if (suggestedQueries.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = "Suggested:",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            items(suggestedQueries) { chip ->
-                                FilterChip(
-                                    selected = false,
-                                    onClick = {
-                                        onQueryChange(chip)
-                                        onSearch(chip)
-                                    },
-                                    shape = CircleShape,
-                                    label = { Text(chip, fontSize = 11.sp) },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (loading) {
-            item {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(40.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    ExpressiveLoadingIndicator(size = 52.dp)
-                }
-            }
-        } else if (error != null) {
-            item {
-                ExpressiveGroupedCard {
-                    Text("Lookup error: $error", style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-        } else if (results.isEmpty()) {
-            if (recentSearches.isNotEmpty()) {
-                item(key = "recent_searches") {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                "Recent",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            TextButton(onClick = onClearRecentSearches) {
-                                Text("Clear", fontSize = 12.sp)
-                            }
-                        }
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(recentSearches) { item ->
-                                FilterChip(
-                                    selected = false,
-                                    onClick = {
-                                        onQueryChange(item)
-                                        onSearch(item)
-                                    },
-                                    shape = CircleShape,
-                                    label = { Text(item, fontSize = 11.sp) },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (exploreFeaturedRuns.isNotEmpty()) {
-                item(key = "explore_runs_hdr") {
-                    Text(
-                        "Explore Iconic Runs",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
-                }
-                items(exploreFeaturedRuns.chunked(2), key = { "explore_${it.first().id}" }) { pair ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(IntrinsicSize.Max),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        pair.forEach { run ->
-                            val pub = publisherMap[run.publisherId]
+                    trailingContent = {
+                        Box {
                             Surface(
-                                onClick = { onOpenFeaturedRun(run) },
-                                shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight(),
+                                onClick = { showSourceMenu = true },
+                                shape = PanelShapes.chip,
+                                color = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.heightIn(min = 34.dp),
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(9.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                Row(
+                                    modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .aspectRatio(2f / 3f)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                                    ) {
-                                        if (!run.coverUrl.isNullOrBlank()) {
-                                            AsyncImage(
-                                                model = run.coverUrl,
-                                                contentDescription = run.title,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize(),
-                                            )
-                                        }
-                                        if (pub != null) {
-                                            Surface(
-                                                color = Color(pub.accentHex).copy(alpha = 0.9f),
-                                                shape = CircleShape,
-                                                modifier = Modifier
-                                                    .align(Alignment.TopStart)
-                                                    .padding(6.dp),
-                                            ) {
-                                                Text(
-                                                    pub.shortName,
-                                                    fontSize = 9.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Color.White,
-                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                                )
-                                            }
-                                        }
+                                    if (activeSourceOption.publisherId != null) {
+                                        Box(
+                                            Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(PanelColors.publisherColor(activeSourceOption.publisherId)),
+                                        )
                                     }
                                     Text(
-                                        run.title,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        minLines = 2,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
+                                        text = activeSourceOption.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                    )
+                                    Icon(
+                                        Icons.Filled.ArrowDropDown,
+                                        contentDescription = "Choose source",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = showSourceMenu,
+                                onDismissRequest = { showSourceMenu = false },
+                            ) {
+                                SEARCH_SOURCES.forEach { opt ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(PanelSpacing.sm),
+                                            ) {
+                                                if (opt.publisherId != null) {
+                                                    Box(
+                                                        Modifier
+                                                            .size(8.dp)
+                                                            .clip(CircleShape)
+                                                            .background(PanelColors.publisherColor(opt.publisherId)),
+                                                    )
+                                                }
+                                                Text(
+                                                    opt.label,
+                                                    fontWeight = if (opt.id == source) FontWeight.SemiBold else FontWeight.Normal,
+                                                )
+                                            }
+                                        },
+                                        onClick = {
+                                            showSourceMenu = false
+                                            onSourceChange(opt.id)
+                                        },
                                     )
                                 }
                             }
                         }
-                        if (pair.size == 1) Spacer(Modifier.weight(1f))
-                    }
-                }
-            }
-        } else {
-            items(results, key = { "${it.sourceName}_${it.title}" }) { item ->
-                val isWikiDb = item.sourceName != "Wikipedia"
-                Surface(
-                    onClick = {
-                        if (isWikiDb) onOpenIssueDetail(item)
-                        else openUrl(context, item.url)
                     },
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    shape = RoundedCornerShape(22.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .width(78.dp)
-                                .aspectRatio(2f / 3f)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                        ) {
-                            if (item.thumb != null) {
-                                AsyncImage(
-                                    model = item.thumb,
-                                    contentDescription = item.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            } else {
+                )
+            }
+
+            // Hide suggested chips once user types
+            if (query.isBlank()) {
+                if (recentSearches.isNotEmpty()) {
+                    item(key = "recent_searches") {
+                        Column(verticalArrangement = Arrangement.spacedBy(PanelSpacing.xs)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
                                 Text(
-                                    item.sourceName,
-                                    fontSize = 10.sp,
-                                    modifier = Modifier.align(Alignment.Center),
+                                    "Recent",
+                                    style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                TextButton(
+                                    onClick = onClearRecentSearches,
+                                    contentPadding = PaddingValues(horizontal = PanelSpacing.sm, vertical = 0.dp),
+                                ) {
+                                    Text("Clear", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(PanelSpacing.sm)) {
+                                items(recentSearches, key = { "rec_$it" }) { item ->
+                                    PanelChip(
+                                        label = item,
+                                        selected = false,
+                                        onClick = {
+                                            onQueryChange(item)
+                                            onSearch(item)
+                                        },
+                                    )
+                                }
                             }
                         }
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(item.title, style = MaterialTheme.typography.titleMedium)
+                    }
+                }
+
+                if (suggestedQueries.isNotEmpty()) {
+                    item(key = "suggested_queries") {
+                        Column(verticalArrangement = Arrangement.spacedBy(PanelSpacing.xs)) {
                             Text(
-                                item.extract,
-                                style = MaterialTheme.typography.bodySmall,
+                                "Suggested",
+                                style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 4,
-                                overflow = TextOverflow.Ellipsis,
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (isWikiDb) {
-                                    Button(
-                                        onClick = { onOpenIssueDetail(item) },
-                                        shape = CircleShape,
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                    ) {
-                                        Text("More", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(PanelSpacing.sm)) {
+                                items(suggestedQueries, key = { "sug_$it" }) { chip ->
+                                    PanelChip(
+                                        label = chip,
+                                        selected = false,
+                                        onClick = {
+                                            onQueryChange(chip)
+                                            onSearch(chip)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (exploreFeaturedRuns.isNotEmpty()) {
+                    item(key = "explore_runs_hdr") {
+                        PanelSectionHeader(
+                            title = "Explore Iconic Runs",
+                            modifier = Modifier.padding(top = PanelSpacing.sm),
+                        )
+                    }
+                    items(exploreFeaturedRuns.chunked(3), key = { "explore_${it.first().id}" }) { rowRuns ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            rowRuns.forEach { run ->
+                                PanelCoverCard(
+                                    title = run.title,
+                                    coverUrl = run.coverUrl,
+                                    badgeText = PanelColors.publisherLabel(run.publisherId).uppercase(),
+                                    publisherId = run.publisherId,
+                                    onClick = { onOpenFeaturedRun(run) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            repeat(3 - rowRuns.size) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Active query states
+                when {
+                    loading -> {
+                        items(6, key = { "search_sk_$it" }) {
+                            PanelRowSkeleton()
+                        }
+                    }
+                    error != null -> {
+                        item(key = "search_error") {
+                            PanelErrorState(
+                                message = error,
+                                onRetry = { onSearch(query) },
+                            )
+                        }
+                    }
+                    results.isEmpty() -> {
+                        item(key = "search_empty") {
+                            Column(verticalArrangement = Arrangement.spacedBy(PanelSpacing.md)) {
+                                PanelEmptyState(
+                                    icon = Icons.Filled.Search,
+                                    title = "No results for \"$query\"",
+                                    message = "Try a shorter title, another publisher database, or one of the suggestions below.",
+                                )
+                                if (suggestedQueries.isNotEmpty()) {
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(PanelSpacing.sm)) {
+                                        items(suggestedQueries.take(6), key = { "esug_$it" }) { chip ->
+                                            PanelChip(
+                                                label = chip,
+                                                selected = false,
+                                                onClick = {
+                                                    onQueryChange(chip)
+                                                    onSearch(chip)
+                                                },
+                                            )
+                                        }
                                     }
                                 }
-                                OutlinedButton(
-                                    onClick = { openUrl(context, item.url) },
-                                    shape = CircleShape,
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            }
+                        }
+                    }
+                    else -> {
+                        items(results, key = { "${it.sourceName}_${it.title}_${it.url}" }) { item ->
+                            val isWikiDb = item.sourceName != "Wikipedia"
+                            Surface(
+                                onClick = {
+                                    if (isWikiDb) onOpenIssueDetail(item)
+                                    else openUrl(context, item.url)
+                                },
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = PanelShapes.card,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(PanelSpacing.md),
+                                    horizontalArrangement = Arrangement.spacedBy(PanelSpacing.md),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text("${item.sourceName} ↗", fontSize = 11.sp)
+                                    Box(
+                                        modifier = Modifier
+                                            .width(56.dp)
+                                            .aspectRatio(2f / 3f)
+                                            .clip(PanelShapes.thumb)
+                                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                                    ) {
+                                        if (!item.thumb.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = item.thumb,
+                                                contentDescription = item.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        }
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(PanelSpacing.xs),
+                                    ) {
+                                        Text(
+                                            text = item.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            if (item.publisherId.isNotBlank()) {
+                                                Box(
+                                                    Modifier
+                                                        .size(6.dp)
+                                                        .clip(CircleShape)
+                                                        .background(PanelColors.publisherColor(item.publisherId)),
+                                                )
+                                            }
+                                            Text(
+                                                text = item.sourceName,
+                                                fontFamily = MonoFontFamily,
+                                                fontSize = 11.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                        Text(
+                                            text = item.extract,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = if (isWikiDb) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.Filled.OpenInNew,
+                                        contentDescription = if (isWikiDb) "Open details" else "Open in browser",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
+                                    )
                                 }
                             }
                         }
                     }
                 }
             }
-        }
         }
 
         ScrollToTopPill(
@@ -721,7 +1007,7 @@ fun LookupScreen(
             onClick = { scope.launch { listState.animateScrollToItem(0) } },
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 16.dp, bottom = 96.dp),
+                .padding(end = PanelSpacing.lg, bottom = 80.dp),
         )
     }
 }
