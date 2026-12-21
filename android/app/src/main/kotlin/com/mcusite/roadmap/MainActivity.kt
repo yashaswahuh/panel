@@ -507,7 +507,14 @@ private fun Earth616App(
     var issueDetailTarget by remember { mutableStateOf<IssueTarget?>(null) }
 
     fun enrichEntriesMetadata(targets: List<ComicLibraryEntry>, forceRematch: Boolean = false) {
-        val pending = if (forceRematch) targets else targets.filter { !it.metadataMatched }
+        val pending = if (forceRematch) targets else targets.filter { entry ->
+            if (!entry.metadataMatched) true
+            else {
+                val origVol = extractComicVolumeNumber(entry.originalFileName ?: entry.title)
+                val matchVol = extractComicVolumeNumber(entry.matchedWikiTitle ?: entry.title)
+                origVol != null && matchVol != null && origVol != matchVol
+            }
+        }
         if (pending.isEmpty()) return
         scope.launch {
             recognizingMetadata = true
@@ -726,39 +733,46 @@ private fun Earth616App(
                 )
             },
             topBar = {
-                AnimatedVisibility(
-                    visible = topBarVisible || showSettings,
-                    enter = expandVertically(PanelMotion.easeOutFast(reduceMotion)) + fadeIn(PanelMotion.easeOutFast(reduceMotion)),
-                    exit = shrinkVertically(PanelMotion.easeOutFast(reduceMotion)) + fadeOut(PanelMotion.easeOutFast(reduceMotion)),
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.background.copy(alpha = 0.92f))
+                        .statusBarsPadding(),
                 ) {
-                    Column {
-                        ExpressiveTopHeader(
-                            profile = userProfile,
-                            isSettingsOpen = showSettings,
-                            activeDownloadCount = activeDownloadCount,
-                            onOpenDownloads = { showDownloadsSheet = true },
-                            onToggleSettings = { showSettings = !showSettings },
-                        )
-                        AnimatedVisibility(visible = isOffline) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                                    .padding(horizontal = PanelSpacing.screenPadding, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(PanelSpacing.sm),
-                            ) {
-                                Icon(
-                                    Icons.Filled.CloudOff,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                                Text(
-                                    text = "Offline — showing cached content",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                    AnimatedVisibility(
+                        visible = topBarVisible || showSettings,
+                        enter = expandVertically(PanelMotion.easeOutFast(reduceMotion)) + fadeIn(PanelMotion.easeOutFast(reduceMotion)),
+                        exit = shrinkVertically(PanelMotion.easeOutFast(reduceMotion)) + fadeOut(PanelMotion.easeOutFast(reduceMotion)),
+                    ) {
+                        Column {
+                            ExpressiveTopHeader(
+                                profile = userProfile,
+                                isSettingsOpen = showSettings,
+                                activeDownloadCount = activeDownloadCount,
+                                onOpenDownloads = { showDownloadsSheet = true },
+                                onToggleSettings = { showSettings = !showSettings },
+                            )
+                            AnimatedVisibility(visible = isOffline) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                        .padding(horizontal = PanelSpacing.screenPadding, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(PanelSpacing.sm),
+                                ) {
+                                    Icon(
+                                        Icons.Filled.CloudOff,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Text(
+                                        text = "Offline — showing cached content",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                     }
@@ -1445,27 +1459,25 @@ private fun ExpressiveTopHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
-            .padding(start = PanelSpacing.screenPadding, end = PanelSpacing.sm, top = PanelSpacing.xs, bottom = PanelSpacing.xs),
+            .padding(start = PanelSpacing.screenPadding, end = PanelSpacing.sm, top = 6.dp, bottom = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(PanelSpacing.sm),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Image(
                 painter = painterResource(R.drawable.ic_launcher_art),
                 contentDescription = "Panel icon",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .size(26.dp)
-                    .clip(RoundedCornerShape(8.dp)),
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp)),
             )
             Text(
                 text = "Panel",
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onBackground,
             )
         }

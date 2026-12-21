@@ -377,6 +377,7 @@ private fun HomeContinueHeroCard(
         onClick = onClick,
         shape = PanelShapes.card,
         color = MaterialTheme.colorScheme.surface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
         modifier = Modifier.width(268.dp),
     ) {
         Row(

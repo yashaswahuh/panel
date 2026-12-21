@@ -107,6 +107,10 @@ import com.mcusite.roadmap.parseMilestoneIssues
 import com.mcusite.roadmap.recommendQuizTrack
 import com.mcusite.roadmap.triggerComicSource
 import com.mcusite.roadmap.ui.theme.ExpressiveMotion
+import com.mcusite.roadmap.ui.theme.MonoFontFamily
+import com.mcusite.roadmap.ui.theme.PanelColors
+import com.mcusite.roadmap.ui.theme.PanelShapes
+import com.mcusite.roadmap.ui.theme.PanelSpacing
 import com.mcusite.roadmap.urlEnc
 import kotlinx.coroutines.launch
 
@@ -253,52 +257,24 @@ fun MilestoneDetailContent(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // Editorial Cover Header
+        // Editorial Cover Header with accent/dominant glow + halftone dots
         Box(Modifier.fillMaxWidth()) {
-            val bgMod = Modifier.matchParentSize().let {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) it.blur(26.dp).alpha(0.32f)
-                else it.alpha(0.20f)
-            }
-            if (coverBitmap != null) {
-                Image(
-                    bitmap = coverBitmap,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = bgMod,
-                )
-            } else if (detail?.thumb != null) {
-                AsyncImage(
-                    model = detail!!.thumb,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = bgMod,
-                )
-            }
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                coverGlow.copy(alpha = 0.22f),
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
-                                MaterialTheme.colorScheme.surface,
-                            ),
-                        ),
-                    ),
+            HalftoneGlowHeaderBackdrop(
+                glowColor = coverGlow,
+                modifier = Modifier.matchParentSize(),
             )
             Row(
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shadowElevation = 6.dp,
+                    shape = PanelShapes.card,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shadowElevation = 0.dp,
                     modifier = Modifier
-                        .width(108.dp)
+                        .width(104.dp)
                         .aspectRatio(2f / 3f),
                 ) {
                     if (coverBitmap != null) {
@@ -648,51 +624,22 @@ fun IssueDetailContent(
         }
 
         Box(Modifier.fillMaxWidth()) {
-            val bgMod = Modifier.matchParentSize().let {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) it.blur(26.dp).alpha(0.32f)
-                else it.alpha(0.20f)
-            }
-            if (coverUrl != null) {
-                AsyncImage(
-                    model = coverUrl,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = bgMod,
-                )
-            } else if (localThumb != null) {
-                Image(
-                    bitmap = localThumb!!,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = bgMod,
-                )
-            }
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                coverGlow.copy(alpha = 0.22f),
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
-                                MaterialTheme.colorScheme.surface,
-                            ),
-                        ),
-                    ),
+            HalftoneGlowHeaderBackdrop(
+                glowColor = coverGlow,
+                modifier = Modifier.matchParentSize(),
             )
-
             Row(
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shadowElevation = 6.dp,
+                    shape = PanelShapes.card,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shadowElevation = 0.dp,
                     modifier = Modifier
-                        .width(112.dp)
+                        .width(108.dp)
                         .aspectRatio(2f / 3f),
                 ) {
                     when {
@@ -720,12 +667,26 @@ fun IssueDetailContent(
                 }
 
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Text(
-                        text = if (localEntry != null) "IN YOUR LIBRARY · ${localEntry.format}" else "ISSUE DETAILS",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Text(displayTitle, style = MaterialTheme.typography.headlineSmall)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (!effectivePub.isNullOrBlank()) {
+                            Box(
+                                Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(PanelColors.publisherColor(effectivePub)),
+                            )
+                        }
+                        Text(
+                            text = if (localEntry != null) "IN LIBRARY · ${localEntry.format}" else "ISSUE DETAILS",
+                            fontFamily = MonoFontFamily,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    Text(displayTitle, style = MaterialTheme.typography.titleLarge)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -794,53 +755,62 @@ fun IssueDetailContent(
                     }
                 }
             }
-            // Prominent Read Now hero CTA for local library comics
             if (localEntry != null && onReadLocalComic != null) {
-                ExpressiveGroupedCard(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
-                    borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                Surface(
+                    shape = PanelShapes.card,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    if (localEntry.totalPages > 0) {
-                        val pct = ((localEntry.currentPage + 1).toFloat() / localEntry.totalPages.toFloat()).coerceIn(0f, 1f)
-                        ExpressiveWavyProgressBar(progress = pct, height = 7.dp)
-                    }
-                    Button(
-                        onClick = { onReadLocalComic(localEntry) },
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp),
+                    Column(
+                        modifier = Modifier.padding(PanelSpacing.md),
+                        verticalArrangement = Arrangement.spacedBy(PanelSpacing.sm),
                     ) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (localEntry.currentPage > 0) "Continue Reading (Page ${localEntry.currentPage + 1})" else "Read Now",
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 15.sp,
-                        )
-                    }
-                    if (!localEntry.originalFileName.isNullOrBlank() || onRematchLocalComic != null) {
-                        Row(
+                        if (localEntry.totalPages > 0) {
+                            val pct = ((localEntry.currentPage + 1).toFloat() / localEntry.totalPages.toFloat()).coerceIn(0f, 1f)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text("Progress", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    "Page ${localEntry.currentPage + 1} of ${localEntry.totalPages}",
+                                    fontFamily = MonoFontFamily,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            PanelProgressBar(progress = pct, height = 4.dp)
+                        }
+                        PanelPrimaryButton(
+                            text = if (localEntry.currentPage > 0) "Resume reading" else "Read now",
+                            icon = Icons.Filled.PlayArrow,
+                            onClick = { onReadLocalComic(localEntry) },
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = localEntry.originalFileName?.let { "File: $it" } ?: localEntry.format,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (onRematchLocalComic != null) {
-                                TextButton(
-                                    onClick = { onRematchLocalComic(localEntry) },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                ) {
-                                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Re-match DB", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        )
+                        if (!localEntry.originalFileName.isNullOrBlank() || onRematchLocalComic != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = localEntry.originalFileName?.let { "File: $it" } ?: localEntry.format,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (onRematchLocalComic != null) {
+                                    TextButton(
+                                        onClick = { onRematchLocalComic(localEntry) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    ) {
+                                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Re-match DB", style = MaterialTheme.typography.labelMedium)
+                                    }
                                 }
                             }
                         }

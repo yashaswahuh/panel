@@ -505,9 +505,10 @@ fun LibraryScreen(
                                     if (inSelectionMode) {
                                         selectedIds = if (entry.id in selectedIds) selectedIds - entry.id else selectedIds + entry.id
                                     } else {
-                                        onReadNow(entry)
+                                        onOpenEntryDetails(entry)
                                     }
                                 },
+                                onReadNow = { onReadNow(entry) },
                                 onLongClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     selectedIds = if (entry.id in selectedIds) selectedIds - entry.id else selectedIds + entry.id
@@ -882,6 +883,7 @@ private fun LibraryContinueCard(
         onClick = onOpenDetails,
         shape = PanelShapes.card,
         color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -918,6 +920,7 @@ private fun LibraryGridItem(
     selected: Boolean,
     selectionMode: Boolean,
     onClick: () -> Unit,
+    onReadNow: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1010,6 +1013,28 @@ private fun LibraryGridItem(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
+        if (!selectionMode) {
+            Button(
+                onClick = onReadNow,
+                shape = PanelShapes.chip,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(30.dp),
+            ) {
+                Icon(
+                    Icons.Filled.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                )
+                Spacer(Modifier.width(3.dp))
+                Text(
+                    text = if (entry.currentPage > 0 && !isFinished) "Resume" else "Read",
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }
 
@@ -1070,8 +1095,15 @@ private fun LibraryListRow(
                 IconButton(onClick = onAddToList, modifier = Modifier.size(40.dp)) {
                     Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = "Add to list", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                 }
-                IconButton(onClick = onReadNow, modifier = Modifier.size(40.dp)) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = "Read", tint = MaterialTheme.colorScheme.primary)
+                Button(
+                    onClick = onReadNow,
+                    shape = PanelShapes.chip,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    modifier = Modifier.height(32.dp),
+                ) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text(if (entry.currentPage > 0) "Resume" else "Read", fontSize = 11.sp)
                 }
             }
         }

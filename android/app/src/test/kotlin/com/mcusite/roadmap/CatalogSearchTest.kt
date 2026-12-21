@@ -359,4 +359,27 @@ class CatalogSearchTest {
         assertFalse(isAllowedComicFile("https://example.com/unknown_no_ext"))
         assertFalse(isAllowedComicFile("unknown", "application/octet-stream"))
     }
+
+    @Test
+    fun comicMetadataMatcherDistinguishesVolumeNumbers() {
+        assertEquals(1, extractComicVolumeNumber("Avengers by Jonathan Hickman: The Complete Collection Vol. 1 (2020)"))
+        assertEquals(3, extractComicVolumeNumber("Avengers by Jonathan Hickman The Complete Collection Vol 1 3"))
+        val vol1 = LookupItem(
+            title = "Avengers by Jonathan Hickman: The Complete Collection Vol. 1",
+            thumb = "https://img/v1.jpg",
+            extract = "",
+            url = "https://marvel.fandom.com/v1",
+            sourceName = "Marvel DB",
+        )
+        val vol3 = LookupItem(
+            title = "Avengers by Jonathan Hickman: The Complete Collection Vol. 3",
+            thumb = "https://img/v3.jpg",
+            extract = "",
+            url = "https://marvel.fandom.com/v3",
+            sourceName = "Marvel DB",
+        )
+        val orig = "Avengers by Jonathan Hickman - The Complete Collection Vol 1 (2020)"
+        assertTrue(scoreComicDbMatch(orig, vol1) > scoreComicDbMatch(orig, vol3))
+        assertTrue(scoreComicDbMatch(orig, vol3) < 0)
+    }
 }

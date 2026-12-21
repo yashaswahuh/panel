@@ -610,11 +610,101 @@ fun ExpressiveComicBackdrop(
     darkTheme: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val accent = MaterialTheme.colorScheme.primary
+    val bg = MaterialTheme.colorScheme.background
+    val dotColor = if (darkTheme) Color.White else Color.Black
+    val glowAlpha = if (darkTheme) 0.14f else 0.08f
+    val dotAlpha = if (darkTheme) 0.075f else 0.055f
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-    )
+            .background(bg),
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            // Top-end crimson ambient glow
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(accent.copy(alpha = glowAlpha), Color.Transparent),
+                    center = Offset(w * 0.88f, h * 0.06f),
+                    radius = w * 0.85f,
+                ),
+            )
+            // Soft bottom-start balancing glow
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(accent.copy(alpha = glowAlpha * 0.38f), Color.Transparent),
+                    center = Offset(w * 0.12f, h * 0.92f),
+                    radius = w * 0.7f,
+                ),
+            )
+            // Subtle fading comic halftone dots along the top region
+            val spacing = 14.dp.toPx()
+            val maxY = (h * 0.34f).coerceAtMost(280.dp.toPx())
+            var y = spacing * 0.6f
+            var row = 0
+            while (y < maxY) {
+                val fade = (1f - (y / maxY)).coerceIn(0f, 1f)
+                val r = 1.6.dp.toPx() * (0.45f + 0.55f * fade)
+                var x = if (row % 2 == 0) spacing * 0.5f else spacing
+                while (x < w) {
+                    val edgeBoost = (x / w).coerceIn(0.25f, 1f)
+                    drawCircle(
+                        color = dotColor.copy(alpha = dotAlpha * fade * edgeBoost),
+                        radius = r,
+                        center = Offset(x, y),
+                    )
+                    x += spacing
+                }
+                y += spacing
+                row++
+            }
+        }
+    }
+}
+
+@Composable
+fun HalftoneGlowHeaderBackdrop(
+    glowColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val surface = MaterialTheme.colorScheme.surface
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(glowColor.copy(alpha = 0.28f), Color.Transparent),
+                center = Offset(w * 0.22f, h * 0.32f),
+                radius = w * 0.75f,
+            ),
+        )
+        val spacing = 11.dp.toPx()
+        var y = spacing * 0.5f
+        var row = 0
+        while (y < h) {
+            val fade = (1f - (y / h)).coerceIn(0f, 1f)
+            val r = 1.5.dp.toPx() * fade
+            var x = if (row % 2 == 0) spacing * 0.5f else spacing
+            while (x < w) {
+                drawCircle(
+                    color = glowColor.copy(alpha = 0.14f * fade),
+                    radius = r,
+                    center = Offset(x, y),
+                )
+                x += spacing
+            }
+            y += spacing
+            row++
+        }
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(Color.Transparent, surface.copy(alpha = 0.78f), surface),
+            ),
+        )
+    }
 }
 
 @Composable
