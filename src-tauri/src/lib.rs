@@ -2,6 +2,7 @@ pub mod covers;
 pub mod db;
 pub mod library;
 pub mod metadata;
+pub mod reader;
 pub mod watcher;
 
 use covers::{
@@ -9,11 +10,13 @@ use covers::{
     spawn_cover_extraction, CacheStats, CoverWorkerState,
 };
 use db::{
-    ComicPatch, ComicQuery, ComicQueryResult, Database, DuplicateGroup, FolderRecord,
-    FolderTreeNode, ReadingListRecord, SeriesGroup, SmartFilterRecord, TagCount,
+    AdjacentIssues, BookmarkRecord, ComicPatch, ComicQuery, ComicQueryResult, Database,
+    DuplicateGroup, FolderRecord, FolderTreeNode, ReadingListRecord, SeriesGroup, SeriesPrefs,
+    SmartFilterRecord, TagCount,
 };
 use library::{trigger_background_scan, LibraryScanLock};
 use metadata::is_allowed_comic_extension;
+use reader::{ReaderSessionInfo, ReaderState};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -748,6 +751,96 @@ fn library_clear_cover_cache(
     Ok(())
 }
 
+#[tauri::command(rename_all = "snake_case")]
+fn reader_open_comic(
+    db: State<'_, Arc<Database>>,
+    reader: State<'_, Arc<ReaderState>>,
+    comic_id: Option<FlexId>,
+    path: Option<String>,
+) -> Result<ReaderSessionInfo, String> {
+    reader.open_comic_session(&db, comic_id.map(|c| c.0), path.as_deref())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn reader_preload_pages(
+    reader: State<'_, Arc<ReaderState>>,
+    session_id: String,
+    page_index: usize,
+) -> Result<(), String> {
+    ReaderState::spawn_preload(Arc::clone(reader.inner()), session_id, page_index);
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn reader_close_session(
+    reader: State<'_, Arc<ReaderState>>,
+    session_id: String,
+) -> Result<(), String> {
+    reader.close_session(&session_id);
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn reader_save_progress(
+    app: AppHandle,
+    db: State<'_, Arc<Database>>,
+    comic_id: FlexId,
+    current_page: i64,
+    page_count: Option<i64>,
+    saved_zoom: Option<f64>,
+    read_status: Option<String>,
+) -> Result<(), String> {
+    db.update_comic_progress(
+        comic_id.0,
+        current_page,
+        page_count,
+        saved_zoom,
+        read_status.as_deref(),
+    )?;
+    let _ = app.emit(
+        "panel://library-updated",
+        serde_json::json!({ "comic_id": comic_id.0 }),
+    );
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn reader_toggle_bookmark(
+    db: State<'_, Arc<Database>>,
+    comic_id: FlexId,
+    page: i64,
+    label: Option<String>,
+) -> Result<Vec<BookmarkRecord>, String> {
+    db.toggle_bookmark(comic_id.0, page, label.as_deref())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn reader_list_bookmarks(
+    db: State<'_, Arc<Database>>,
+    comic_id: FlexId,
+) -> Result<Vec<BookmarkRecord>, String> {
+    db.list_bookmarks(comic_id.0)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn reader_set_series_prefs(
+    db: State<'_, Arc<Database>>,
+    series_key: String,
+    mode: String,
+    fit: String,
+    bg: String,
+) -> Result<SeriesPrefs, String> {
+    db.set_series_prefs(&series_key, &mode, &fit, &bg)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn reader_get_adjacent_issues(
+    db: State<'_, Arc<Database>>,
+    comic_id: FlexId,
+) -> Result<AdjacentIssues, String> {
+    db.get_adjacent_issues(comic_id.0)
+}
+
 fn focus_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
@@ -774,6 +867,7 @@ pub fn run() {
         })
         .manage(LaunchFilesState(Mutex::new(initial_files)))
         .manage(LibraryScanLock(Mutex::new(())))
+        .manage(Arc::new(ReaderState::new()))
         .manage(WindowStateTracker {
             state: Mutex::new(WindowState::default()),
             has_position: Mutex::new(false),
@@ -808,6 +902,14 @@ pub fn run() {
             library_show_in_folder,
             library_get_cache_stats,
             library_clear_cover_cache,
+            reader_open_comic,
+            reader_preload_pages,
+            reader_close_session,
+            reader_save_progress,
+            reader_toggle_bookmark,
+            reader_list_bookmarks,
+            reader_set_series_prefs,
+            reader_get_adjacent_issues,
         ])
         .setup(|app| {
             let data_dir = app

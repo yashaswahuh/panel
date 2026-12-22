@@ -2781,9 +2781,120 @@ function renderSettings() {
   renderSettingsProfilePane();
   renderSourcesSettings();
   renderStorageSettings();
+  renderReaderShortcutsSettings();
   refreshExportTextarea();
   openSettingsPage(state.settingsPage || 'hub');
 }
+
+const DEFAULT_READER_SHORTCUTS = {
+  next: 'ArrowRight',
+  prev: 'ArrowLeft',
+  fullscreen: 'f',
+  mode: 'm',
+  grid: 'g',
+  info: 'i',
+  bookmark: 'b',
+  magnifier: 'z',
+  filters: 'e',
+  nextIssue: ']',
+  prevIssue: '[',
+  zoomIn: '=',
+  zoomOut: '-',
+  zoomReset: '0',
+  help: '?',
+};
+
+const SHORTCUT_LABELS = {
+  next: 'Next Page',
+  prev: 'Previous Page',
+  fullscreen: 'Toggle Fullscreen',
+  mode: 'Cycle Reading Mode',
+  grid: 'All Pages Grid',
+  info: 'Info & Bookmarks Panel',
+  bookmark: 'Bookmark Current Page',
+  magnifier: 'Magnifier Loupe',
+  filters: 'Image Filters Panel',
+  nextIssue: 'Next Issue in Series',
+  prevIssue: 'Previous Issue in Series',
+  zoomIn: 'Zoom In',
+  zoomOut: 'Zoom Out',
+  zoomReset: 'Reset Zoom',
+  help: 'Shortcuts Cheat Sheet',
+};
+
+function getReaderShortcutsMap() {
+  if (window.PanelReader && typeof window.PanelReader.getShortcuts === 'function') {
+    return { ...DEFAULT_READER_SHORTCUTS, ...window.PanelReader.getShortcuts() };
+  }
+  try {
+    const raw = JSON.parse(localStorage.getItem('panel_reader_shortcuts_v1') || '{}');
+    if (raw && typeof raw === 'object') return { ...DEFAULT_READER_SHORTCUTS, ...raw };
+  } catch {}
+  return { ...DEFAULT_READER_SHORTCUTS };
+}
+
+function saveReaderShortcutsMap(map) {
+  if (window.PanelReader && typeof window.PanelReader.setShortcuts === 'function') {
+    window.PanelReader.setShortcuts(map);
+  } else {
+    try { localStorage.setItem('panel_reader_shortcuts_v1', JSON.stringify(map)); } catch {}
+  }
+}
+
+let listeningShortcutAction = null;
+
+function renderReaderShortcutsSettings() {
+  const wrap = document.getElementById('reader-shortcuts-settings');
+  if (!wrap) return;
+  const shortcuts = getReaderShortcutsMap();
+  wrap.innerHTML = Object.keys(DEFAULT_READER_SHORTCUTS).map((act) => {
+    const isListening = listeningShortcutAction === act;
+    return `
+      <div class="shortcut-row">
+        <span class="a11y-label" style="font-size:13px;">${escapeHtml(SHORTCUT_LABELS[act] || act)}</span>
+        <button type="button" class="shortcut-key-btn ${isListening ? 'is-listening' : ''}" data-rebind-shortcut="${escapeHtml(act)}">
+          ${escapeHtml(isListening ? 'Press key...' : (shortcuts[act] === ' ' ? 'Space' : (shortcuts[act] || 'Unbound')))}
+        </button>
+      </div>
+    `;
+  }).join('');
+
+  wrap.querySelectorAll('[data-rebind-shortcut]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      listeningShortcutAction = btn.getAttribute('data-rebind-shortcut');
+      renderReaderShortcutsSettings();
+    });
+  });
+}
+
+document.getElementById('btn-reset-reader-shortcuts')?.addEventListener('click', () => {
+  listeningShortcutAction = null;
+  if (window.PanelReader && typeof window.PanelReader.resetShortcuts === 'function') {
+    window.PanelReader.resetShortcuts();
+  } else {
+    try { localStorage.removeItem('panel_reader_shortcuts_v1'); } catch {}
+  }
+  renderReaderShortcutsSettings();
+  showToast('Reader shortcuts reset to defaults');
+});
+
+document.addEventListener('keydown', (e) => {
+  if (!listeningShortcutAction) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.key === 'Escape') {
+    listeningShortcutAction = null;
+    renderReaderShortcutsSettings();
+    return;
+  }
+  if (['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return;
+  const map = getReaderShortcutsMap();
+  map[listeningShortcutAction] = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  saveReaderShortcutsMap(map);
+  listeningShortcutAction = null;
+  renderReaderShortcutsSettings();
+  showToast('Shortcut updated', 'success');
+}, true);
 
 function openOnboarding() {
   let step = 0;
@@ -3713,6 +3824,10 @@ function runDesktopAction(actionId) {
       break;
     }
     case 'reader-info': {
+      if (window.PanelReader && typeof window.PanelReader.toggleInfoPanel === 'function') {
+        window.PanelReader.toggleInfoPanel();
+        break;
+      }
       const docTitle = document.getElementById('reader-doc-title')?.textContent || '';
       const match = docTitle ? PanelCore.matchAgainstCatalog(docTitle, MARVEL_CATALOG) : null;
       if (match && match.item) openWikiModal(match.item);
@@ -3720,8 +3835,12 @@ function runDesktopAction(actionId) {
       break;
     }
     case 'shortcuts':
-      state.settingsPage = 'reading';
-      switchTab('settings');
+      if (window.PanelReader && typeof window.PanelReader.openShortcutsDialog === 'function') {
+        window.PanelReader.openShortcutsDialog();
+      } else {
+        state.settingsPage = 'reading';
+        switchTab('settings');
+      }
       break;
     case 'about':
       showToast('Panel Desktop v0.3.0 · Comic Home, Guides & Reader');
@@ -3736,6 +3855,12 @@ async function openLocalComicPath(filePath) {
   if (!PanelCore.isAllowedComicFile(filePath)) {
     showToast('Rejected unsupported file type. Only .cbz, .cbr, .zip, and .pdf are allowed.', 'warning');
     return;
+  }
+  if (window.PanelReader && typeof window.PanelReader.openDesktopPath === 'function') {
+    try {
+      await window.PanelReader.openDesktopPath(filePath);
+      return;
+    } catch {}
   }
   const invoke = window.__TAURI__?.core?.invoke;
   if (!invoke) return;

@@ -2068,3 +2068,202 @@ html[data-motion="reduced"] *::after {
 .desktop-drag-row.is-drag-target { border-color: var(--panel-accent); }
 .drag-handle { color: var(--panel-text-muted); font-weight: 700; cursor: grab; user-select: none; }
 .desktop-context-menu { position: fixed; min-width: 210px; z-index: 95; gap: 2px; padding: 6px; }
+
+/* Stage 6: Desktop Reader Tabs, Filters, Info Panel, Magnifier, Completion & Shortcuts */
+.reader-tabs-bar {
+  position: relative;
+  z-index: 97;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  overflow-x: auto;
+  background: var(--panel-bg);
+  border-bottom: 1px solid var(--panel-outline-subtle);
+  scrollbar-width: none;
+}
+.reader-tabs-bar::-webkit-scrollbar { display: none; }
+.reader-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 220px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: var(--panel-radius-thumb);
+  background: var(--panel-surface);
+  border: 1px solid var(--panel-outline-subtle);
+  color: var(--panel-text-secondary);
+  font-size: var(--panel-text-caption);
+  font-weight: var(--panel-weight-semibold);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color var(--panel-motion-fast) var(--panel-motion-ease),
+              color var(--panel-motion-fast) var(--panel-motion-ease),
+              border-color var(--panel-motion-fast) var(--panel-motion-ease);
+}
+.reader-tab:hover { color: var(--panel-text-primary); border-color: var(--panel-outline); }
+.reader-tab.is-active {
+  background: var(--panel-accent-soft);
+  border-color: var(--panel-accent);
+  color: var(--panel-accent-on-soft);
+}
+.reader-tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reader-tab-close {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  opacity: 0.7;
+  cursor: pointer;
+  padding: 0 2px;
+  line-height: 1;
+  font-size: 13px;
+}
+.reader-tab-close:hover { opacity: 1; }
+
+.reader-filters-panel {
+  position: fixed;
+  top: 64px;
+  right: 16px;
+  z-index: 98;
+  width: min(320px, calc(100vw - 32px));
+  padding: var(--panel-space-lg);
+  border-radius: var(--panel-radius-card);
+  background: var(--panel-surface);
+  color: var(--panel-text-primary);
+  border: 1px solid var(--panel-outline);
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: var(--panel-space-md);
+}
+.reader-filters-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--panel-text-caption);
+  color: var(--panel-text-secondary);
+}
+.reader-filters-row input[type="range"] { width: 100%; accent-color: var(--panel-accent); }
+
+.reader-info-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 98;
+  width: min(380px, 100vw);
+  background: var(--panel-surface);
+  color: var(--panel-text-primary);
+  border-left: 1px solid var(--panel-outline);
+  border-radius: var(--panel-radius-sheet) 0 0 var(--panel-radius-sheet);
+  display: flex;
+  flex-direction: column;
+  padding: var(--panel-space-lg);
+  gap: var(--panel-space-md);
+  overflow-y: auto;
+  box-shadow: -12px 0 36px rgba(0, 0, 0, 0.55);
+}
+
+.reader-magnifier-lens {
+  position: fixed;
+  z-index: 99;
+  width: 180px;
+  height: 180px;
+  border-radius: 50%;
+  border: 2px solid var(--panel-accent);
+  background-color: #000000;
+  background-repeat: no-repeat;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.78);
+  pointer-events: none;
+  overflow: hidden;
+  transform: translate(-50%, -50%);
+}
+
+.reader-completion-card {
+  max-width: 440px;
+  width: 100%;
+  margin: auto;
+  padding: var(--panel-space-xl);
+  border-radius: var(--panel-radius-sheet);
+  background: var(--panel-surface);
+  color: var(--panel-text-primary);
+  border: 1px solid var(--panel-outline);
+  box-shadow: 0 24px 56px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--panel-space-md);
+}
+
+.reader-shortcuts-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--panel-space-lg);
+}
+.reader-shortcuts-card {
+  width: 100%;
+  max-width: 540px;
+  max-height: 85vh;
+  overflow-y: auto;
+  padding: var(--panel-space-xl);
+  border-radius: var(--panel-radius-sheet);
+  background: var(--panel-surface);
+  color: var(--panel-text-primary);
+  border: 1px solid var(--panel-outline);
+  display: flex;
+  flex-direction: column;
+  gap: var(--panel-space-md);
+}
+
+.shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--panel-space-md);
+  padding: 10px 12px;
+  border-radius: var(--panel-radius-card);
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-outline-subtle);
+}
+.shortcut-key-btn {
+  min-width: 88px;
+  min-height: 34px;
+  padding: 4px 12px;
+  border-radius: var(--panel-radius-thumb);
+  background: var(--panel-surface-raised);
+  border: 1px solid var(--panel-outline);
+  color: var(--panel-text-primary);
+  font-family: var(--panel-font-mono);
+  font-size: var(--panel-text-mono);
+  font-weight: var(--panel-weight-semibold);
+  cursor: pointer;
+}
+.shortcut-key-btn.is-listening {
+  border-color: var(--panel-accent);
+  background: var(--panel-accent-soft);
+  color: var(--panel-accent-on-soft);
+}
+
+@keyframes readerPageTurn {
+  from { opacity: 0.45; transform: translateX(8px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.reader-page-anim {
+  animation: readerPageTurn var(--panel-motion-fast) var(--panel-motion-ease) both;
+}
+html[data-motion="reduced"] .reader-page-anim { animation: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .reader-page-anim { animation: none !important; }
+}

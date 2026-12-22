@@ -1571,6 +1571,15 @@ export function initDesktopLibrary({ PanelApp, store } = {}) {
       toast('Unsupported file format.', 'warning');
       return;
     }
+    if (window.PanelReader && typeof window.PanelReader.openDesktopComic === 'function') {
+      try {
+        await window.PanelReader.openDesktopComic(comic.id);
+        return;
+      } catch (err) {
+        toast(String(err) || 'Could not open comic.', 'warning');
+        return;
+      }
+    }
     try {
       const bytes = await invoke('read_comic_file_bytes', { path: comic.path });
       const uint8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
@@ -1699,6 +1708,14 @@ export function initDesktopLibrary({ PanelApp, store } = {}) {
       }, 250);
     }).catch(() => {});
   }
+
+  let progressRefreshTimer = null;
+  window.addEventListener('panel-reader-progress-updated', () => {
+    clearTimeout(progressRefreshTimer);
+    progressRefreshTimer = setTimeout(() => {
+      reloadComics();
+    }, 150);
+  });
 
   // Initialize
   buildShell();

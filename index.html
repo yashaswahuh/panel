@@ -636,9 +636,20 @@
                   <input id="a11y-reduce-motion" type="checkbox" class="a11y-check" />
                 </label>
                 <div class="a11y-shortcuts">
-                  <strong>Shortcuts:</strong> <kbd>/</kbd> Search · <kbd>1</kbd> Home · <kbd>2</kbd> Releases · <kbd>3</kbd> Search · <kbd>4</kbd> Guide · <kbd>5</kbd> Library · <kbd>←↑→↓</kbd> Grid · <kbd>Enter</kbd> Open · <kbd>Esc</kbd> Close
+                  <strong>App Shortcuts:</strong> <kbd>/</kbd> Search · <kbd>1</kbd> Home · <kbd>2</kbd> Releases · <kbd>3</kbd> Search · <kbd>4</kbd> Guide · <kbd>5</kbd> Library · <kbd>Ctrl+K</kbd> Command Palette · <kbd>Esc</kbd> Close
                 </div>
               </div>
+            </section>
+
+            <section class="settings-card settings-card-wide">
+              <div class="settings-card-head" style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
+                <div>
+                  <h3>Reader Keyboard Shortcuts</h3>
+                  <p class="a11y-desc">Click any key binding to customize it for the comic reader.</p>
+                </div>
+                <button id="btn-reset-reader-shortcuts" type="button" class="panel-btn panel-btn--secondary">Reset Defaults</button>
+              </div>
+              <div id="reader-shortcuts-settings" class="a11y-stack"></div>
             </section>
           </div>
 

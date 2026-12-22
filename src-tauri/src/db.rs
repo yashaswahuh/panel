@@ -145,6 +145,39 @@ pub struct SmartFilterRecord {
     pub created_at: i64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SeriesPrefs {
+    pub series_key: String,
+    pub mode: String,
+    pub fit: String,
+    pub bg: String,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BookmarkRecord {
+    pub id: i64,
+    pub comic_id: i64,
+    pub page: i64,
+    pub label: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AdjacentIssue {
+    pub id: i64,
+    pub title: String,
+    pub series: String,
+    pub issue_num: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct AdjacentIssues {
+    pub prev_comic: Option<AdjacentIssue>,
+    pub next_comic: Option<AdjacentIssue>,
+}
+
 #[derive(Debug, Clone)]
 pub struct ScannedComicInput {
     pub folder_id: i64,
@@ -282,6 +315,14 @@ impl Database {
                 page INTEGER NOT NULL,
                 label TEXT NOT NULL DEFAULT '',
                 created_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS series_prefs (
+                series_key TEXT PRIMARY KEY,
+                mode TEXT NOT NULL DEFAULT 'ltr',
+                fit TEXT NOT NULL DEFAULT 'fit-screen',
+                bg TEXT NOT NULL DEFAULT 'black',
+                updated_at INTEGER NOT NULL
             );
 
             CREATE INDEX IF NOT EXISTS idx_comics_folder ON comics(folder_id);
@@ -1256,6 +1297,302 @@ impl Database {
         conn.execute("DELETE FROM smart_filters WHERE id = ?1", params![filter_id])
             .map_err(|e| format!("delete_smart_filter failed: {e}"))?;
         Ok(())
+    }
+
+    pub fn get_comic_by_id(&self, comic_id: i64) -> Result<Option<ComicRecord>, String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let mut comic = conn
+            .query_row(
+                "SELECT c.id, c.folder_id, c.path, c.rel_dir, c.filename, c.format,
+                        c.title, c.series, c.issue_num, c.volume, c.year, c.publisher,
+                        c.creators, c.summary, c.page_count, c.current_page, c.saved_zoom,
+                        c.read_status, c.is_favorite, c.file_size, c.file_hash, c.mtime,
+                        c.date_added, c.last_opened_at, c.cover_status, c.comic_info_json
+                 FROM comics c WHERE c.id = ?1",
+                params![comic_id],
+                map_comic_row,
+            )
+            .optional()
+            .map_err(|e| format!("get_comic_by_id failed: {e}"))?;
+
+        if let Some(ref mut c) = comic {
+            let mut slice = std::slice::from_mut(c);
+            attach_tags_to_comics(&conn, &mut slice)?;
+        }
+        Ok(comic)
+    }
+
+    pub fn get_comic_by_path(&self, path: &str) -> Result<Option<ComicRecord>, String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let mut comic = conn
+            .query_row(
+                "SELECT c.id, c.folder_id, c.path, c.rel_dir, c.filename, c.format,
+                        c.title, c.series, c.issue_num, c.volume, c.year, c.publisher,
+                        c.creators, c.summary, c.page_count, c.current_page, c.saved_zoom,
+                        c.read_status, c.is_favorite, c.file_size, c.file_hash, c.mtime,
+                        c.date_added, c.last_opened_at, c.cover_status, c.comic_info_json
+                 FROM comics c WHERE c.path = ?1 COLLATE NOCASE",
+                params![path],
+                map_comic_row,
+            )
+            .optional()
+            .map_err(|e| format!("get_comic_by_path failed: {e}"))?;
+
+        if let Some(ref mut c) = comic {
+            let mut slice = std::slice::from_mut(c);
+            attach_tags_to_comics(&conn, &mut slice)?;
+        }
+        Ok(comic)
+    }
+
+    pub fn update_comic_progress(
+        &self,
+        comic_id: i64,
+        current_page: i64,
+        page_count: Option<i64>,
+        saved_zoom: Option<f64>,
+        read_status: Option<&str>,
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let now = now_unix_ms();
+
+        let existing_status: String = conn
+            .query_row(
+                "SELECT read_status FROM comics WHERE id = ?1",
+                params![comic_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("update_comic_progress lookup failed: {e}"))?
+            .ok_or_else(|| "Comic not found".to_string())?;
+
+        let next_status = if let Some(s) = read_status.map(str::trim).filter(|s| !s.is_empty()) {
+            s.to_string()
+        } else if let Some(pc) = page_count {
+            if pc > 0 && current_page >= pc - 1 {
+                "finished".to_string()
+            } else if current_page > 0 && existing_status == "unread" {
+                "reading".to_string()
+            } else {
+                existing_status
+            }
+        } else if current_page > 0 && existing_status == "unread" {
+            "reading".to_string()
+        } else {
+            existing_status
+        };
+
+        conn.execute(
+            "UPDATE comics
+             SET current_page = ?1,
+                 page_count = CASE WHEN ?2 IS NOT NULL AND ?2 > 0 THEN ?2 ELSE page_count END,
+                 saved_zoom = COALESCE(?3, saved_zoom),
+                 read_status = ?4,
+                 last_opened_at = ?5
+             WHERE id = ?6",
+            params![current_page.max(0), page_count, saved_zoom, next_status, now, comic_id],
+        )
+        .map_err(|e| format!("update_comic_progress update failed: {e}"))?;
+        Ok(())
+    }
+
+    pub fn get_series_prefs(&self, series_key: &str) -> Result<Option<SeriesPrefs>, String> {
+        let key = series_key.trim();
+        if key.is_empty() {
+            return Ok(None);
+        }
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        conn.query_row(
+            "SELECT series_key, mode, fit, bg, updated_at FROM series_prefs WHERE series_key = ?1",
+            params![key],
+            |r| {
+                Ok(SeriesPrefs {
+                    series_key: r.get(0)?,
+                    mode: r.get(1)?,
+                    fit: r.get(2)?,
+                    bg: r.get(3)?,
+                    updated_at: r.get(4)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(|e| format!("get_series_prefs failed: {e}"))
+    }
+
+    pub fn set_series_prefs(
+        &self,
+        series_key: &str,
+        mode: &str,
+        fit: &str,
+        bg: &str,
+    ) -> Result<SeriesPrefs, String> {
+        let key = series_key.trim();
+        if key.is_empty() {
+            return Err("series_key cannot be empty".to_string());
+        }
+        let now = now_unix_ms();
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        conn.execute(
+            "INSERT INTO series_prefs (series_key, mode, fit, bg, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(series_key) DO UPDATE SET
+               mode = excluded.mode,
+               fit = excluded.fit,
+               bg = excluded.bg,
+               updated_at = excluded.updated_at",
+            params![key, mode.trim(), fit.trim(), bg.trim(), now],
+        )
+        .map_err(|e| format!("set_series_prefs failed: {e}"))?;
+
+        Ok(SeriesPrefs {
+            series_key: key.to_string(),
+            mode: mode.trim().to_string(),
+            fit: fit.trim().to_string(),
+            bg: bg.trim().to_string(),
+            updated_at: now,
+        })
+    }
+
+    pub fn list_bookmarks(&self, comic_id: i64) -> Result<Vec<BookmarkRecord>, String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, comic_id, page, label, created_at
+                 FROM bookmarks
+                 WHERE comic_id = ?1
+                 ORDER BY page ASC, id ASC",
+            )
+            .map_err(|e| format!("list_bookmarks prepare failed: {e}"))?;
+        let rows = stmt
+            .query_map(params![comic_id], |r| {
+                Ok(BookmarkRecord {
+                    id: r.get(0)?,
+                    comic_id: r.get(1)?,
+                    page: r.get(2)?,
+                    label: r.get(3)?,
+                    created_at: r.get(4)?,
+                })
+            })
+            .map_err(|e| format!("list_bookmarks map failed: {e}"))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| format!("bookmark row error: {e}"))?);
+        }
+        Ok(out)
+    }
+
+    pub fn toggle_bookmark(
+        &self,
+        comic_id: i64,
+        page: i64,
+        label: Option<&str>,
+    ) -> Result<Vec<BookmarkRecord>, String> {
+        {
+            let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+            let existing: Option<i64> = conn
+                .query_row(
+                    "SELECT id FROM bookmarks WHERE comic_id = ?1 AND page = ?2",
+                    params![comic_id, page],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| format!("toggle_bookmark lookup failed: {e}"))?;
+
+            if let Some(bm_id) = existing {
+                conn.execute("DELETE FROM bookmarks WHERE id = ?1", params![bm_id])
+                    .map_err(|e| format!("toggle_bookmark delete failed: {e}"))?;
+            } else {
+                let lbl = label
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("Page {}", page + 1));
+                conn.execute(
+                    "INSERT INTO bookmarks (comic_id, page, label, created_at) VALUES (?1, ?2, ?3, ?4)",
+                    params![comic_id, page, lbl, now_unix_ms()],
+                )
+                .map_err(|e| format!("toggle_bookmark insert failed: {e}"))?;
+            }
+        }
+        self.list_bookmarks(comic_id)
+    }
+
+    pub fn get_adjacent_issues(&self, comic_id: i64) -> Result<AdjacentIssues, String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let series: Option<String> = conn
+            .query_row(
+                "SELECT series FROM comics WHERE id = ?1",
+                params![comic_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("get_adjacent_issues lookup failed: {e}"))?;
+
+        let Some(series_name) = series.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) else {
+            return Ok(AdjacentIssues::default());
+        };
+
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, title, series, issue_num, path, filename
+                 FROM comics
+                 WHERE series = ?1 COLLATE NOCASE",
+            )
+            .map_err(|e| format!("get_adjacent_issues prepare failed: {e}"))?;
+        let rows = stmt
+            .query_map(params![series_name], |r| {
+                Ok((
+                    AdjacentIssue {
+                        id: r.get(0)?,
+                        title: r.get(1)?,
+                        series: r.get(2)?,
+                        issue_num: r.get(3)?,
+                        path: r.get(4)?,
+                    },
+                    r.get::<_, String>(5)?,
+                ))
+            })
+            .map_err(|e| format!("get_adjacent_issues map failed: {e}"))?;
+
+        let mut items = Vec::new();
+        for r in rows {
+            items.push(r.map_err(|e| format!("adjacent row error: {e}"))?);
+        }
+
+        items.sort_by(|a, b| {
+            let na = a.0.issue_num.trim().parse::<f64>().ok();
+            let nb = b.0.issue_num.trim().parse::<f64>().ok();
+            match (na, nb) {
+                (Some(fa), Some(fb)) => fa
+                    .partial_cmp(&fb)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| crate::metadata::natural_cmp(&a.1, &b.1)),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => crate::metadata::natural_cmp(&a.0.issue_num, &b.0.issue_num)
+                    .then_with(|| crate::metadata::natural_cmp(&a.1, &b.1)),
+            }
+        });
+
+        let Some(pos) = items.iter().position(|(item, _)| item.id == comic_id) else {
+            return Ok(AdjacentIssues::default());
+        };
+
+        let prev_comic = if pos > 0 {
+            Some(items[pos - 1].0.clone())
+        } else {
+            None
+        };
+        let next_comic = if pos + 1 < items.len() {
+            Some(items[pos + 1].0.clone())
+        } else {
+            None
+        };
+
+        Ok(AdjacentIssues {
+            prev_comic,
+            next_comic,
+        })
     }
 }
 

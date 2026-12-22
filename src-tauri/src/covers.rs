@@ -1,5 +1,6 @@
 use crate::db::Database;
 use crate::metadata::extract_first_zip_image;
+use crate::reader::ReaderState;
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
 use image::DynamicImage;
@@ -180,6 +181,32 @@ pub fn serve_panel_asset(
         .unwrap_or("sm");
 
     let parts: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    if parts.len() == 3 && parts[0] == "page" {
+        let session_id = parts[1];
+        let Ok(page_index) = parts[2].parse::<usize>() else {
+            return Response::builder()
+                .status(StatusCode::BAD_REQUEST)
+                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                .body(b"Invalid page index".to_vec())
+                .unwrap();
+        };
+        let reader_state = app.state::<Arc<ReaderState>>();
+        return match reader_state.get_or_extract_page(session_id, page_index) {
+            Ok((bytes, mime)) => Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, mime)
+                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                .header(header::CACHE_CONTROL, "private, max-age=300")
+                .body(bytes)
+                .unwrap(),
+            Err(err) => Response::builder()
+                .status(StatusCode::NOT_FOUND)
+                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                .body(err.into_bytes())
+                .unwrap(),
+        };
+    }
+
     if parts.len() != 2 || parts[0] != "cover" {
         return Response::builder()
             .status(StatusCode::NOT_FOUND)
