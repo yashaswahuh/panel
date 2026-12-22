@@ -501,11 +501,20 @@
               <span>›</span>
             </button>
 
-            <button type="button" data-settings-nav="data" class="settings-hub-tile is-bottom">
+            <button type="button" data-settings-nav="data" class="settings-hub-tile">
               <span class="settings-hub-icon" aria-hidden="true">⇄</span>
               <div class="settings-hub-text">
                 <div class="settings-hub-title">Data &amp; Sync</div>
                 <div class="settings-hub-sub">Export/import v2 JSON backup, reset reading progress</div>
+              </div>
+              <span>›</span>
+            </button>
+
+            <button id="settings-hub-desktop-tile" type="button" data-settings-nav="desktop" class="settings-hub-tile is-bottom desktop-only">
+              <span class="settings-hub-icon" aria-hidden="true">🖥</span>
+              <div class="settings-hub-text">
+                <div class="settings-hub-title">Desktop &amp; System Tray</div>
+                <div class="settings-hub-sub">System tray icon, startup scanning, reader defaults</div>
               </div>
               <span>›</span>
             </button>
@@ -600,6 +609,49 @@
           <div id="settings-pane-reading" class="settings-grid hidden">
             <section class="settings-card settings-card-wide">
               <div class="settings-card-head">
+                <h3>Default Reader Preferences</h3>
+              </div>
+              <div class="a11y-stack">
+                <div class="a11y-row">
+                  <div>
+                    <div class="a11y-label">Default Reading Mode</div>
+                    <div class="a11y-desc">Single page, Manga RTL, Double page, or Webtoon scroll.</div>
+                  </div>
+                  <select id="settings-reader-mode" class="select-pill" aria-label="Default reading mode">
+                    <option value="ltr">Single (LTR)</option>
+                    <option value="rtl">Manga (RTL)</option>
+                    <option value="double">Double Page</option>
+                    <option value="vertical">Webtoon Scroll</option>
+                  </select>
+                </div>
+                <div class="a11y-row">
+                  <div>
+                    <div class="a11y-label">Default Page Fit</div>
+                    <div class="a11y-desc">How comic pages scale to your viewport.</div>
+                  </div>
+                  <select id="settings-reader-fit" class="select-pill" aria-label="Default page fit">
+                    <option value="fit-width">Fit Width</option>
+                    <option value="fit-screen">Fit Screen</option>
+                    <option value="fit-height">Fit Height</option>
+                    <option value="original">Original</option>
+                  </select>
+                </div>
+                <div class="a11y-row">
+                  <div>
+                    <div class="a11y-label">Reader Background</div>
+                    <div class="a11y-desc">Backdrop behind comic pages.</div>
+                  </div>
+                  <select id="settings-reader-bg" class="select-pill" aria-label="Reader background">
+                    <option value="black">Black</option>
+                    <option value="charcoal">Charcoal</option>
+                    <option value="paper">Paper</option>
+                  </select>
+                </div>
+              </div>
+            </section>
+
+            <section class="settings-card settings-card-wide">
+              <div class="settings-card-head">
                 <h3>Reading &amp; Display</h3>
               </div>
               <div class="a11y-stack">
@@ -672,6 +724,20 @@
               </div>
             </section>
 
+            <section id="desktop-storage-scan-card" class="settings-card settings-card-wide desktop-only">
+              <div class="settings-card-head">
+                <h3>Desktop Scan Options</h3>
+                <p class="a11y-desc">Configure automatic incremental scanning of linked comic folders.</p>
+              </div>
+              <label class="a11y-toggle-row">
+                <div>
+                  <div class="a11y-label">Scan linked folders on startup</div>
+                  <div class="a11y-desc">Checks mtime &amp; size in background when Panel launches.</div>
+                </div>
+                <input id="desktop-scan-startup-check" type="checkbox" class="a11y-check" />
+              </label>
+            </section>
+
             <section class="settings-card settings-card-wide">
               <div class="settings-card-head">
                 <h3>Cache &amp; Local Storage</h3>
@@ -739,6 +805,32 @@
                   <button id="btn-import-json" type="button" class="panel-btn panel-btn--secondary">Import JSON</button>
                 </div>
                 <button id="btn-reset-progress" type="button" class="btn-danger">Clear Progress</button>
+              </div>
+            </section>
+          </div>
+
+          <!-- Subpage: Desktop & System Tray -->
+          <div id="settings-pane-desktop" class="settings-grid hidden desktop-only">
+            <section class="settings-card settings-card-wide">
+              <div class="settings-card-head">
+                <h3>Desktop &amp; System Tray</h3>
+                <p class="a11y-desc">Native Windows desktop integration and background options.</p>
+              </div>
+              <div class="a11y-stack">
+                <label class="a11y-toggle-row">
+                  <div>
+                    <div class="a11y-label">System tray icon (Continue Reading / Open Library)</div>
+                    <div class="a11y-desc">Show a Panel icon in the system tray for quick resume.</div>
+                  </div>
+                  <input id="desktop-tray-enabled-check" type="checkbox" class="a11y-check" />
+                </label>
+                <label class="a11y-toggle-row">
+                  <div>
+                    <div class="a11y-label">Auto-crop white margins by default</div>
+                    <div class="a11y-desc">Automatically trim uniform white borders when opening issues.</div>
+                  </div>
+                  <input id="desktop-autocrop-default-check" type="checkbox" class="a11y-check" />
+                </label>
               </div>
             </section>
           </div>

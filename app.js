@@ -145,6 +145,10 @@ function triggerSourceAction(src, query) {
   if (!src || !src.urlTemplate) return;
   const url = buildSourceUrl(src.urlTemplate, query);
   if (src.isDirectDownload) {
+    if (typeof window !== 'undefined' && window.__TAURI_INTERNALS__ && window.PanelDesktop && typeof window.PanelDesktop.enqueueDownload === 'function') {
+      window.PanelDesktop.enqueueDownload(url);
+      return;
+    }
     const a = document.createElement('a');
     a.href = url;
     a.setAttribute('download', '');
@@ -2681,6 +2685,7 @@ const SETTINGS_TITLES = {
   storage: 'Library & Storage',
   sources: 'Sources & Databases',
   data: 'Data & Sync',
+  desktop: 'Desktop & System Tray',
 };
 
 function renderSettingsProfilePane() {
@@ -2755,6 +2760,7 @@ function openSettingsPage(pageId) {
     storage: document.getElementById('settings-pane-storage'),
     sources: document.getElementById('settings-pane-sources'),
     data: document.getElementById('settings-pane-data'),
+    desktop: document.getElementById('settings-pane-desktop'),
   };
   Object.keys(panes).forEach((k) => {
     if (panes[k]) panes[k].classList.toggle('hidden', k !== state.settingsPage);
@@ -2781,10 +2787,31 @@ function renderSettings() {
   renderSettingsProfilePane();
   renderSourcesSettings();
   renderStorageSettings();
+  renderReaderPrefsSettings();
   renderReaderShortcutsSettings();
   refreshExportTextarea();
   openSettingsPage(state.settingsPage || 'hub');
 }
+
+function renderReaderPrefsSettings() {
+  const prefs = store.getReaderPrefs();
+  const modeSel = document.getElementById('settings-reader-mode');
+  const fitSel = document.getElementById('settings-reader-fit');
+  const bgSel = document.getElementById('settings-reader-bg');
+  if (modeSel) modeSel.value = prefs.mode || 'ltr';
+  if (fitSel) fitSel.value = prefs.fit || 'fit-width';
+  if (bgSel) bgSel.value = prefs.bg || 'black';
+}
+
+['settings-reader-mode', 'settings-reader-fit', 'settings-reader-bg'].forEach((id) => {
+  document.getElementById(id)?.addEventListener('change', () => {
+    const mode = document.getElementById('settings-reader-mode')?.value || 'ltr';
+    const fit = document.getElementById('settings-reader-fit')?.value || 'fit-width';
+    const bg = document.getElementById('settings-reader-bg')?.value || 'black';
+    store.setReaderPrefs({ mode, fit, bg });
+    showToast('Default reader preferences saved');
+  });
+});
 
 const DEFAULT_READER_SHORTCUTS = {
   next: 'ArrowRight',
@@ -3604,6 +3631,7 @@ window.PanelApp = {
     renderRoadmap();
   },
   refreshSync: refreshExportTextarea,
+  switchTab,
   showToast,
 };
 
@@ -3652,6 +3680,7 @@ function buildCommandPaletteItems(query) {
     { label: 'Open Comic File (.cbz, .cbr, .zip, .pdf)', meta: 'File', run: () => document.getElementById('reader-file-input')?.click() },
     { label: 'Add Comics Folder', meta: 'Folder', run: () => document.getElementById('reader-folder-input')?.click() },
     { label: 'Rescan Library', meta: 'Library', run: () => runDesktopAction('rescan-library') },
+    ...(window.__TAURI_INTERNALS__ ? [{ label: 'Open Downloads Manager', meta: 'Desktop', run: () => window.PanelDesktop?.openDownloadsPanel?.() }] : []),
     { label: 'Theme: Dark Mode', meta: 'Theme', run: () => { applyThemeMode('dark'); showToast('Theme: Dark'); } },
     { label: 'Theme: Light Mode', meta: 'Theme', run: () => { applyThemeMode('light'); showToast('Theme: Light'); } },
     { label: 'Theme: System Default', meta: 'Theme', run: () => { applyThemeMode('system'); showToast('Theme: System'); } },
@@ -3918,6 +3947,14 @@ if (typeof window !== 'undefined' && window.__TAURI_INTERNALS__) {
     .then((mod) => {
       if (mod && typeof mod.initDesktopLibrary === 'function') {
         mod.initDesktopLibrary({ PanelCore, PanelApp: window.PanelApp, store });
+      }
+    })
+    .catch(() => {});
+
+  import('./desktop-extras.js')
+    .then((mod) => {
+      if (mod && typeof mod.initDesktopExtras === 'function') {
+        mod.initDesktopExtras({ PanelCore, PanelApp: window.PanelApp, store });
       }
     })
     .catch(() => {});

@@ -1,5 +1,6 @@
 pub mod covers;
 pub mod db;
+pub mod downloads;
 pub mod library;
 pub mod metadata;
 pub mod reader;
@@ -14,6 +15,7 @@ use db::{
     DuplicateGroup, FolderRecord, FolderTreeNode, ReadingListRecord, SeriesGroup, SeriesPrefs,
     SmartFilterRecord, TagCount,
 };
+use downloads::{DownloadTask, DownloadsManager};
 use library::{trigger_background_scan, LibraryScanLock};
 use metadata::is_allowed_comic_extension;
 use reader::{ReaderSessionInfo, ReaderState};
@@ -23,6 +25,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, Theme, WebviewWindow,
     WindowEvent,
@@ -36,6 +39,27 @@ pub const DEFAULT_WINDOW_WIDTH: u32 = 1280;
 pub const DEFAULT_WINDOW_HEIGHT: u32 = 820;
 
 const WINDOW_STATE_FILENAME: &str = "window_state.json";
+const DESKTOP_PREFS_FILENAME: &str = "desktop_prefs.json";
+const TRAY_ID: &str = "panel-tray";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DesktopPrefs {
+    pub tray_enabled: bool,
+    pub scan_on_startup: bool,
+    pub auto_crop_default: bool,
+}
+
+impl Default for DesktopPrefs {
+    fn default() -> Self {
+        Self {
+            tray_enabled: false,
+            scan_on_startup: true,
+            auto_crop_default: false,
+        }
+    }
+}
+
+struct DesktopPrefsState(Mutex<DesktopPrefs>);
 
 /// Accepts an `i64` encoded as either a JSON number or a decimal string (from DOM `data-*` attributes).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -294,6 +318,101 @@ fn persist_current_window_state(app: &AppHandle, window: &WebviewWindow) {
             save_window_state(app, &state);
         }
     }
+}
+
+fn desktop_prefs_file(app: &AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_config_dir()
+        .ok()
+        .map(|dir| dir.join(DESKTOP_PREFS_FILENAME))
+}
+
+fn load_desktop_prefs(app: &AppHandle) -> DesktopPrefs {
+    let Some(path) = desktop_prefs_file(app) else {
+        return DesktopPrefs::default();
+    };
+    let Ok(raw) = fs::read_to_string(path) else {
+        return DesktopPrefs::default();
+    };
+    serde_json::from_str::<DesktopPrefs>(&raw).unwrap_or_default()
+}
+
+fn save_desktop_prefs(app: &AppHandle, prefs: &DesktopPrefs) {
+    let Some(path) = desktop_prefs_file(app) else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(prefs) {
+        let _ = fs::write(path, json);
+    }
+}
+
+fn apply_tray_visibility(app: &AppHandle, enabled: bool) -> Result<(), String> {
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        return tray
+            .set_visible(enabled)
+            .map_err(|e| format!("Failed to toggle tray icon visibility: {e}"));
+    }
+    if !enabled {
+        return Ok(());
+    }
+
+    let continue_item = MenuItem::with_id(
+        app,
+        "tray-continue",
+        "Continue Reading",
+        true,
+        None::<&str>,
+    )
+    .map_err(|e| format!("Tray menu error: {e}"))?;
+    let library_item =
+        MenuItem::with_id(app, "tray-library", "Open Library", true, None::<&str>)
+            .map_err(|e| format!("Tray menu error: {e}"))?;
+    let quit_item = MenuItem::with_id(app, "tray-quit", "Quit Panel", true, None::<&str>)
+        .map_err(|e| format!("Tray menu error: {e}"))?;
+    let sep = PredefinedMenuItem::separator(app).map_err(|e| format!("Tray menu error: {e}"))?;
+    let tray_menu = Menu::with_items(app, &[&continue_item, &library_item, &sep, &quit_item])
+        .map_err(|e| format!("Tray menu error: {e}"))?;
+
+    let mut builder = TrayIconBuilder::with_id(TRAY_ID)
+        .menu(&tray_menu)
+        .tooltip("Panel — Comic Reader & Library")
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "tray-continue" => {
+                focus_main_window(app);
+                let _ = app.emit_to("main", "panel://tray-action", "continue-reading");
+            }
+            "tray-library" => {
+                focus_main_window(app);
+                let _ = app.emit_to("main", "panel://tray-action", "open-library");
+            }
+            "tray-quit" => {
+                app.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                focus_main_window(tray.app_handle());
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon().cloned() {
+        builder = builder.icon(icon);
+    }
+
+    builder
+        .build(app)
+        .map_err(|e| format!("Failed to build system tray icon: {e}"))?;
+    Ok(())
 }
 
 fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
@@ -841,6 +960,125 @@ fn reader_get_adjacent_issues(
     db.get_adjacent_issues(comic_id.0)
 }
 
+#[tauri::command(rename_all = "snake_case")]
+fn downloads_enqueue(
+    app: AppHandle,
+    db: State<'_, Arc<Database>>,
+    downloads: State<'_, Arc<DownloadsManager>>,
+    url: String,
+    filename: Option<String>,
+    folder_id: Option<FlexId>,
+    dest_dir: Option<String>,
+    add_to_library: Option<bool>,
+) -> Result<DownloadTask, String> {
+    downloads.enqueue(
+        &app,
+        db.inner(),
+        url,
+        filename,
+        folder_id.map(|f| f.0),
+        dest_dir,
+        add_to_library.unwrap_or(true),
+    )
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn downloads_list(downloads: State<'_, Arc<DownloadsManager>>) -> Vec<DownloadTask> {
+    downloads.list()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn downloads_pause(
+    app: AppHandle,
+    downloads: State<'_, Arc<DownloadsManager>>,
+    id: String,
+) -> Result<(), String> {
+    downloads.pause(&app, &id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn downloads_resume(
+    app: AppHandle,
+    downloads: State<'_, Arc<DownloadsManager>>,
+    id: String,
+) -> Result<(), String> {
+    downloads.resume(&app, &id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn downloads_cancel(
+    app: AppHandle,
+    downloads: State<'_, Arc<DownloadsManager>>,
+    id: String,
+) -> Result<(), String> {
+    downloads.cancel(&app, &id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn downloads_retry(
+    app: AppHandle,
+    downloads: State<'_, Arc<DownloadsManager>>,
+    id: String,
+) -> Result<(), String> {
+    downloads.retry(&app, &id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn downloads_clear_completed(downloads: State<'_, Arc<DownloadsManager>>) -> usize {
+    downloads.clear_completed()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn get_desktop_prefs(state: State<'_, DesktopPrefsState>) -> DesktopPrefs {
+    state
+        .0
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn set_desktop_prefs(
+    app: AppHandle,
+    state: State<'_, DesktopPrefsState>,
+    tray_enabled: Option<bool>,
+    scan_on_startup: Option<bool>,
+    auto_crop_default: Option<bool>,
+) -> Result<DesktopPrefs, String> {
+    let mut updated = state
+        .0
+        .lock()
+        .map_err(|_| "Desktop prefs lock poisoned".to_string())?;
+    if let Some(v) = tray_enabled {
+        apply_tray_visibility(&app, v)?;
+        updated.tray_enabled = v;
+    }
+    if let Some(v) = scan_on_startup {
+        updated.scan_on_startup = v;
+    }
+    if let Some(v) = auto_crop_default {
+        updated.auto_crop_default = v;
+    }
+    save_desktop_prefs(&app, &updated);
+    Ok(updated.clone())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn set_tray_enabled(
+    app: AppHandle,
+    state: State<'_, DesktopPrefsState>,
+    enabled: bool,
+) -> Result<DesktopPrefs, String> {
+    apply_tray_visibility(&app, enabled)?;
+    let mut updated = state
+        .0
+        .lock()
+        .map_err(|_| "Desktop prefs lock poisoned".to_string())?;
+    updated.tray_enabled = enabled;
+    save_desktop_prefs(&app, &updated);
+    Ok(updated.clone())
+}
+
 fn focus_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
@@ -868,6 +1106,7 @@ pub fn run() {
         .manage(LaunchFilesState(Mutex::new(initial_files)))
         .manage(LibraryScanLock(Mutex::new(())))
         .manage(Arc::new(ReaderState::new()))
+        .manage(Arc::new(DownloadsManager::new()))
         .manage(WindowStateTracker {
             state: Mutex::new(WindowState::default()),
             has_position: Mutex::new(false),
@@ -910,6 +1149,16 @@ pub fn run() {
             reader_list_bookmarks,
             reader_set_series_prefs,
             reader_get_adjacent_issues,
+            downloads_enqueue,
+            downloads_list,
+            downloads_pause,
+            downloads_resume,
+            downloads_cancel,
+            downloads_retry,
+            downloads_clear_completed,
+            get_desktop_prefs,
+            set_desktop_prefs,
+            set_tray_enabled,
         ])
         .setup(|app| {
             let data_dir = app
@@ -926,7 +1175,14 @@ pub fn run() {
                 .join("covers");
             let _ = fs::create_dir_all(&cache_dir);
 
+            let prefs = load_desktop_prefs(app.handle());
+            if prefs.tray_enabled {
+                let _ = apply_tray_visibility(app.handle(), true);
+            }
+            let scan_on_startup = prefs.scan_on_startup;
+
             app.manage(Arc::clone(&db));
+            app.manage(DesktopPrefsState(Mutex::new(prefs)));
             app.manage(CoverWorkerState {
                 cache_dir,
                 running: Arc::new(AtomicBool::new(false)),
@@ -943,8 +1199,7 @@ pub fn run() {
                 restore_window_state(app.handle(), &main_win);
             }
 
-            // Trigger incremental background rescan on launch if folders are linked
-            if !db.list_folders().unwrap_or_default().is_empty() {
+            if scan_on_startup && !db.list_folders().unwrap_or_default().is_empty() {
                 trigger_background_scan(app.handle(), None);
             } else {
                 spawn_cover_extraction(app.handle());

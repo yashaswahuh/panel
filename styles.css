@@ -208,6 +208,8 @@ main {
   }
   .sidebar-footer {
     display: flex;
+    flex-direction: column;
+    gap: 4px;
     width: 100%;
   }
   .sidebar-pfp {
@@ -2267,3 +2269,53 @@ html[data-motion="reduced"] .reader-page-anim { animation: none !important; }
 @media (prefers-reduced-motion: reduce) {
   .reader-page-anim { animation: none !important; }
 }
+
+/* Stage 7: Desktop-Only Visibility & Downloads Manager */
+body:not(.is-desktop) .desktop-only { display: none !important; }
+
+.sidebar-downloads-btn { position: relative; }
+.sidebar-downloads-btn .count-badge {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+}
+.dl-mgr-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--panel-space-sm);
+  padding: var(--panel-space-lg);
+  border-bottom: 1px solid var(--panel-outline-subtle);
+  background: var(--panel-bg);
+}
+.dl-mgr-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--panel-space-lg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--panel-space-md);
+}
+.download-task-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: var(--panel-space-md);
+  border-radius: var(--panel-radius-card);
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-outline-subtle);
+}
+.download-status-badge {
+  font-family: var(--panel-font-mono);
+  font-size: 10px;
+  font-weight: var(--panel-weight-semibold);
+  text-transform: uppercase;
+  padding: 2px 8px;
+  border-radius: var(--panel-radius-chip);
+  background: var(--panel-surface-raised);
+  color: var(--panel-text-secondary);
+  flex-shrink: 0;
+}
+.download-status-badge.is-downloading { background: var(--panel-accent-soft); color: var(--panel-accent-on-soft); }
+.download-status-badge.is-completed { background: var(--panel-success-soft); color: var(--panel-success); }
+.download-status-badge.is-paused { background: var(--panel-warning-soft); color: var(--panel-warning-on-soft); }
+.download-status-badge.is-failed { background: var(--panel-accent-soft); color: var(--panel-accent); }
