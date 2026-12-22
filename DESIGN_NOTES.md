@@ -125,3 +125,12 @@
   - Enabled `tray-icon` feature on `tauri` and added `reqwest` (`rustls-tls`, `stream`) + `futures-util` in `src-tauri/Cargo.toml`.
   - Implemented `src-tauri/src/downloads.rs` (strict `http://`/`https://` URLs, `Content-Disposition` + filename sanitization, `.cbz`/`.cbr`/`.zip`/`.pdf` allowlist, magic-byte validation aborting HTML/executables and removing `.part`, `.part` `Range` resume, `panel://download-progress`, auto-rescan + cover extraction when `add_to_library: true`, and 7 `downloads_*` IPC commands) plus `desktop_prefs.json` (`get_desktop_prefs`, `set_desktop_prefs`, `set_tray_enabled`) and `TrayIconBuilder` (`Continue Reading`, `Open Library`, `Quit`) in `lib.rs` (`cargo test` 17/17 passing).
   - Added `desktop-extras.js` (loaded only when `window.__TAURI_INTERNALS__` is present) and updated `index.html`, `styles.css`, and `app.js` with the Downloads slide-over panel + badge, direct-download source routing on Desktop, `panel://tray-action` listeners, Default Reader Preferences, Scan on Startup, and Desktop & System Tray settings.
+- **Stage 8 (Versioned Cross-Platform JSON Sync v2 — Web, Desktop, Android)**:
+  - Upgraded `core/sync.js`, `core/progress.js`, and `tests/core.test.mjs` for `version: 2` (`comicProgress`, `favorites`, `tags`, `settings`/`preferences`, `shortcuts`) with full backwards compatibility for v1 bare arrays, v1 objects, and partial v2 payloads (8/8 tests passing).
+  - Added `sync_export_library_state` and `sync_import_library_state` (non-destructive SQLite merge + round-trip test, `cargo test` 18/18 passing) in `src-tauri/src/{db.rs,lib.rs}`.
+  - Updated `index.html`, `app.js`, `desktop-library.js`, and `desktop-extras.js` with `.json` file Export/Import in Settings > Data & Sync and Desktop SQLite merge wiring.
+  - Updated Android `CatalogModels.kt` (`ProgressStore.exportJson`/`importJson` v2 + v1 backwards compatibility) and `MainActivity.kt` (`:app:assembleRelease` `BUILD SUCCESSFUL`).
+
+### Sync & Cloud Backup Follow-Up
+- Cross-platform sync uses a local versioned JSON v2 export/import (`readIds`, `bookmarks`, `customSources`, `customLists`, `comicProgress`, `favorites`, `tags`, `settings`, `shortcuts`) with zero accounts or backend servers.
+- Optional cloud sync can be achieved in a follow-up by pointing an automated JSON sync export/import target at a user-chosen synced folder (e.g. Syncthing, Dropbox, or OneDrive).

@@ -798,11 +798,13 @@
                 <p class="a11y-desc">Export or import read milestones, bookmarks, custom lists, reader history, and preferences. Compatible with v1 and Android JSON.</p>
               </div>
               <textarea id="export-textarea" class="modal-textarea" aria-label="Progress JSON"></textarea>
+              <input id="import-json-file" type="file" accept=".json,application/json" class="sr-only" />
               <div class="modal-footer">
                 <div class="modal-btn-group">
                   <button id="btn-copy-json" type="button" class="panel-btn panel-btn--primary">Copy JSON</button>
-                  <button id="btn-download-json" type="button" class="panel-btn panel-btn--secondary">Download .json</button>
+                  <button id="btn-download-json" type="button" class="panel-btn panel-btn--secondary">Export .json File</button>
                   <button id="btn-import-json" type="button" class="panel-btn panel-btn--secondary">Import JSON</button>
+                  <button id="btn-import-json-file" type="button" class="panel-btn panel-btn--secondary">Import .json File</button>
                 </div>
                 <button id="btn-reset-progress" type="button" class="btn-danger">Clear Progress</button>
               </div>

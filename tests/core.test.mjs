@@ -382,12 +382,15 @@ test('sync v1 and v2 round-trip cleanly with backwards compatibility', () => {
   assert.equal(v1Obj.data.customSources.length, 1);
   assert.equal(v1Obj.data.customSources[0].id, 'my_src');
 
-  // 3. v2 store round-trip
+  // 3. v2 store round-trip (including comicProgress, favorites, tags, shortcuts, settings)
   const srcStore = createProgressStore(createMemoryStorage());
   srcStore.setReadIds(['m1', 'm4']);
   srcStore.setBookmarks(['m2']);
   srcStore.setCustomLists([{ id: 'list_1', name: 'X-Men', note: 'Krakoa', items: [{ type: 'milestone', refId: 'm4', title: 'HoX' }] }]);
-  srcStore.upsertReaderHistory({ id: 'hox1::400', title: 'House of X #1', format: 'CBZ', currentPage: 12, totalPages: 48 });
+  srcStore.upsertReaderHistory({ id: 'hox1::400', title: 'House of X #1', format: 'CBZ', currentPage: 12, totalPages: 48, bookmarkedPages: [3, 12] });
+  srcStore.setFavorites(['hox1::400']);
+  srcStore.setComicTags({ 'hox1::400': ['x-men', 'krakoa'] });
+  srcStore.setReaderShortcuts({ next: 'ArrowRight', info: 'i', magnifier: 'z' });
   srcStore.recordReadingDate('2026-12-22');
   srcStore.setTheme({ themeMode: 'dark', amoled: true, accent: 'crimson' });
 
@@ -395,6 +398,12 @@ test('sync v1 and v2 round-trip cleanly with backwards compatibility', () => {
   const parsedV2 = JSON.parse(exportedJson);
   assert.equal(parsedV2.version, SYNC_VERSION);
   assert.deepEqual(parsedV2.readIds, ['m1', 'm4']);
+  assert.equal(parsedV2.comicProgress.length, 1);
+  assert.equal(parsedV2.comicProgress[0].currentPage, 12);
+  assert.deepEqual(parsedV2.favorites, ['hox1::400']);
+  assert.deepEqual(parsedV2.tags['hox1::400'], ['x-men', 'krakoa']);
+  assert.equal(parsedV2.shortcuts.magnifier, 'z');
+  assert.equal(parsedV2.settings.amoled, true);
 
   const destStore = createProgressStore(createMemoryStorage());
   const applied = applySyncToStore(exportedJson, destStore);
@@ -404,8 +413,25 @@ test('sync v1 and v2 round-trip cleanly with backwards compatibility', () => {
   assert.deepEqual(destStore.getBookmarks(), ['m2']);
   assert.equal(destStore.getCustomLists().length, 1);
   assert.equal(destStore.getReaderHistory()[0].currentPage, 12);
+  assert.deepEqual(destStore.getFavorites(), ['hox1::400']);
+  assert.deepEqual(destStore.getComicTags(), { 'hox1::400': ['x-men', 'krakoa'] });
+  assert.equal(destStore.getReaderShortcuts().magnifier, 'z');
   assert.deepEqual(destStore.getReadingDates(), ['2026-12-22']);
   assert.equal(destStore.getTheme().amoled, true);
+
+  // 4. v2 partial payload preserves existing readIds while applying comicProgress + settings
+  const partialRes = applySyncToStore(
+    JSON.stringify({
+      version: 2,
+      comicProgress: [{ key: 'dd1::200', title: 'Daredevil #1', current_page: 7, page_count: 22, saved_zoom: 1.5 }],
+      settings: { themeMode: 'light', accent: 'cosmic' },
+    }),
+    destStore
+  );
+  assert.equal(partialRes.ok, true);
+  assert.deepEqual(destStore.getReadIds(), ['m1', 'm4']);
+  assert.equal(destStore.getReaderHistory().some((h) => h.id === 'dd1::200' && h.currentPage === 7), true);
+  assert.equal(destStore.getTheme().themeMode, 'light');
 
   assert.equal(parseSyncPayload('{bad json').ok, false);
   assert.equal(parseSyncPayload(JSON.stringify({ version: 99, readIds: [] })).ok, false);

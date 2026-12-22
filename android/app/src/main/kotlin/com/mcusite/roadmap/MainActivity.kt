@@ -297,6 +297,13 @@ class MainActivity : ComponentActivity() {
                             a11y = updated
                             store.saveA11y(updated)
                         },
+                        onApplyImportedSettings = { s ->
+                            s.themeMode?.let { themeMode = it }
+                            s.amoled?.let { amoledDark = it }
+                            s.dynamicColor?.let { dynamicColor = it }
+                            s.accent?.let { accent = it }
+                            s.a11y?.let { a11y = it }
+                        },
                     )
                 }
             }
@@ -412,6 +419,7 @@ private fun Earth616App(
     onToggleDynamicColor: (Boolean) -> Unit,
     onUpdateAccent: (String) -> Unit,
     onUpdateA11y: (A11ySettings) -> Unit,
+    onApplyImportedSettings: (ProgressStore.ImportedSettings) -> Unit = {},
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -1643,8 +1651,32 @@ private fun Earth616App(
                         customLists = lists
                         store.saveCustomLists(lists)
                     }
+                    if (parsed.comicProgress != null) {
+                        library = store.loadLibrary()
+                    }
+                    if (parsed.readingDates != null) {
+                        readingDates = store.loadReadingDates()
+                    }
+                    parsed.settings?.let { s ->
+                        s.defaultGridView?.let {
+                            defaultGridView = it
+                            isGridView = it
+                        }
+                        s.selectedGuide?.let { id ->
+                            if (allGuides.any { it.id == id }) {
+                                selectedGuideId = id
+                            }
+                        }
+                        s.readerMode?.let { defaultReaderMode = it }
+                        s.readerFit?.let { defaultReaderFit = it }
+                        s.readerBg?.let { defaultReaderBg = it }
+                        s.tapZonesEnabled?.let { tapZonesEnabled = it }
+                        s.volumeKeysEnabled?.let { volumeKeysEnabled = it }
+                        onApplyImportedSettings(s)
+                    }
                     showExportDialog = false
-                    scope.launch { snackbar.showSnackbar("Imported ${readIds.size} read, ${savedIds.size} saved") }
+                    val comicMsg = parsed.comicProgress?.let { ", ${it.size} comics" }.orEmpty()
+                    scope.launch { snackbar.showSnackbar("Imported ${readIds.size} read, ${savedIds.size} saved$comicMsg") }
                 } else {
                     scope.launch { snackbar.showSnackbar("Invalid JSON format") }
                 }

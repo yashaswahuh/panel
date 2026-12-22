@@ -12,6 +12,7 @@ const {
   escapeHtml,
   createProgressStore,
   STORAGE_KEYS,
+  buildSyncPayload,
   exportSyncPayload,
   applySyncToStore,
   normalizeSearchText,
@@ -2571,10 +2572,81 @@ function syncLibraryEnhancements() {
 }
 
 // Settings & Sync
+async function buildFullSyncJson() {
+  const payload = buildSyncPayload(store);
+  if (window.PanelReader && typeof window.PanelReader.getShortcuts === 'function') {
+    const sc = window.PanelReader.getShortcuts();
+    if (sc && typeof sc === 'object' && Object.keys(sc).length) {
+      payload.shortcuts = sc;
+    }
+  }
+  if (typeof window !== 'undefined' && window.__TAURI_INTERNALS__ && window.__TAURI__?.core?.invoke) {
+    try {
+      const desk = await window.__TAURI__.core.invoke('sync_export_library_state');
+      if (desk && typeof desk === 'object') {
+        if (Array.isArray(desk.comic_progress) && desk.comic_progress.length) {
+          const byKey = new Map((payload.comicProgress || []).map((c) => [c.key, c]));
+          for (const dc of desk.comic_progress) {
+            const key = dc.key || (dc.filename && dc.file_size ? `${dc.filename}::${dc.file_size}` : dc.filename) || dc.title;
+            byKey.set(key, {
+              key,
+              id: key,
+              filename: dc.filename || null,
+              title: dc.title || dc.filename || key,
+              series: dc.series || null,
+              issue_num: dc.issue_num != null ? String(dc.issue_num) : null,
+              format: (dc.filename?.split('.').pop() || 'CBZ').toUpperCase(),
+              currentPage: dc.current_page || 0,
+              totalPages: dc.page_count || 0,
+              savedZoom: dc.saved_zoom || 1,
+              readStatus: dc.read_status || 'unread',
+              isFavorite: !!dc.is_favorite,
+              tags: Array.isArray(dc.tags) ? dc.tags : [],
+              bookmarks: Array.isArray(dc.bookmarks) ? dc.bookmarks : [],
+              lastOpenedAt: dc.last_opened_at || 0,
+            });
+          }
+          payload.comicProgress = Array.from(byKey.values());
+        }
+        if (Array.isArray(desk.favorites) && desk.favorites.length) {
+          payload.favorites = Array.from(new Set([...(payload.favorites || []), ...desk.favorites])).sort();
+        }
+        if (desk.tags && typeof desk.tags === 'object') {
+          payload.tags = { ...(payload.tags || {}), ...desk.tags };
+        }
+        if (Array.isArray(desk.custom_lists) && desk.custom_lists.length) {
+          const existingNames = new Set((payload.customLists || []).map((l) => l.name.toLowerCase()));
+          const mergedLists = [...(payload.customLists || [])];
+          for (const dl of desk.custom_lists) {
+            if (!dl?.name || existingNames.has(dl.name.toLowerCase())) continue;
+            mergedLists.push({
+              id: `desk_${dl.name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
+              name: dl.name,
+              note: dl.description || '',
+              items: Array.isArray(dl.items) ? dl.items : [],
+              createdAt: Date.now(),
+            });
+          }
+          payload.customLists = mergedLists;
+        }
+        if (Array.isArray(desk.series_prefs) && desk.series_prefs.length) {
+          payload.seriesPrefs = desk.series_prefs;
+        }
+      }
+    } catch {}
+  }
+  return JSON.stringify(payload, null, 2);
+}
+
 function refreshExportTextarea() {
   const ta = document.getElementById('export-textarea');
   if (!ta) return;
   ta.value = exportSyncPayload(store, { pretty: true });
+  if (typeof window !== 'undefined' && window.__TAURI_INTERNALS__) {
+    buildFullSyncJson().then((full) => {
+      if (ta && document.activeElement !== ta) ta.value = full;
+    }).catch(() => {});
+  }
 }
 
 function renderStorageSettings() {
@@ -3561,20 +3633,7 @@ document.getElementById('btn-copy-json')?.addEventListener('click', () => {
   }
 });
 
-document.getElementById('btn-download-json')?.addEventListener('click', () => {
-  const json = exportSyncPayload(store, { pretty: true });
-  const blob = new Blob([json], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `panel-backup-${new Date().toISOString().slice(0, 10)}.json`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  showToast('Backup JSON downloaded', 'success');
-});
-
-document.getElementById('btn-import-json')?.addEventListener('click', () => {
-  const raw = document.getElementById('export-textarea')?.value || '';
+async function runSyncImport(raw) {
   const res = applySyncToStore(raw, store);
   if (!res.ok) {
     showToast(res.error || 'Invalid JSON format.', 'warning');
@@ -3583,8 +3642,15 @@ document.getElementById('btn-import-json')?.addEventListener('click', () => {
   readIds = new Set(store.getReadIds());
   savedIds = new Set(store.getBookmarks());
   comicSources = [...BUILT_IN_SOURCES, ...store.getSources()];
-  if (window.PanelReader && window.PanelReader.setCustomLists && res.data.customLists) {
-    window.PanelReader.setCustomLists(res.data.customLists);
+  if (window.PanelReader) {
+    if (typeof window.PanelReader.setCustomLists === 'function' && res.data.customLists) {
+      window.PanelReader.setCustomLists(res.data.customLists);
+    }
+    if (typeof window.PanelReader.setShortcuts === 'function' && res.data.shortcuts) {
+      window.PanelReader.setShortcuts(res.data.shortcuts);
+    }
+    if (typeof window.PanelReader.renderLibrary === 'function') window.PanelReader.renderLibrary();
+    if (typeof window.PanelReader.renderLists === 'function') window.PanelReader.renderLists();
   }
   userProfile = store.getProfile();
   a11y = store.getA11y();
@@ -3598,11 +3664,68 @@ document.getElementById('btn-import-json')?.addEventListener('click', () => {
   applyThemeMode(themeMode);
   renderHeaderAvatar();
   renderSourcesSettings();
+  renderReaderPrefsSettings();
+  renderReaderShortcutsSettings();
   updateStats();
   renderGuideSwitcher();
   renderRoadmap();
+  if (state.tab === 'home') renderHome();
+
+  let deskMergedText = '';
+  if (typeof window !== 'undefined' && window.__TAURI_INTERNALS__ && window.__TAURI__?.core?.invoke) {
+    try {
+      let parsedPayload = JSON.parse(raw);
+      if (Array.isArray(parsedPayload)) parsedPayload = { readIds: res.data.readIds };
+      const deskRes = await window.__TAURI__.core.invoke('sync_import_library_state', { payload: parsedPayload });
+      if (window.PanelDesktopLibrary && typeof window.PanelDesktopLibrary.refresh === 'function') {
+        await window.PanelDesktopLibrary.refresh();
+      } else if (window.PanelDesktop && typeof window.PanelDesktop.refresh === 'function') {
+        await window.PanelDesktop.refresh();
+      }
+      if (deskRes && (deskRes.updated_comics || deskRes.updated_lists)) {
+        deskMergedText = ` · ${deskRes.updated_comics || 0} desktop comics`;
+      }
+    } catch {}
+  }
+
   refreshExportTextarea();
-  showToast(`Imported v${res.version} sync (${readIds.size} read, ${savedIds.size} saved)`, 'success');
+  showToast(`Imported v${res.version} sync (${readIds.size} read, ${savedIds.size} saved${deskMergedText})`, 'success');
+}
+
+document.getElementById('btn-download-json')?.addEventListener('click', async () => {
+  const json = await buildFullSyncJson();
+  const blob = new Blob([json], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `panel-sync-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showToast('Sync JSON file exported', 'success');
+});
+
+document.getElementById('btn-import-json')?.addEventListener('click', () => {
+  const raw = document.getElementById('export-textarea')?.value || '';
+  runSyncImport(raw);
+});
+
+document.getElementById('btn-import-json-file')?.addEventListener('click', () => {
+  document.getElementById('import-json-file')?.click();
+});
+
+document.getElementById('import-json-file')?.addEventListener('change', async (e) => {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const ta = document.getElementById('export-textarea');
+    if (ta) ta.value = text;
+    await runSyncImport(text);
+  } catch {
+    showToast('Could not read JSON file.', 'warning');
+  } finally {
+    e.target.value = '';
+  }
 });
 
 document.getElementById('btn-reset-progress')?.addEventListener('click', () => {

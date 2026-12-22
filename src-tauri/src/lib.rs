@@ -13,7 +13,7 @@ use covers::{
 use db::{
     AdjacentIssues, BookmarkRecord, ComicPatch, ComicQuery, ComicQueryResult, Database,
     DuplicateGroup, FolderRecord, FolderTreeNode, ReadingListRecord, SeriesGroup, SeriesPrefs,
-    SmartFilterRecord, TagCount,
+    SmartFilterRecord, SyncImportResult, SyncLibraryExport, TagCount,
 };
 use downloads::{DownloadTask, DownloadsManager};
 use library::{trigger_background_scan, LibraryScanLock};
@@ -1079,6 +1079,27 @@ fn set_tray_enabled(
     Ok(updated.clone())
 }
 
+#[tauri::command(rename_all = "snake_case")]
+fn sync_export_library_state(
+    db: State<'_, Arc<Database>>,
+) -> Result<SyncLibraryExport, String> {
+    db.sync_export_library_state()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn sync_import_library_state(
+    app: AppHandle,
+    db: State<'_, Arc<Database>>,
+    payload: serde_json::Value,
+) -> Result<SyncImportResult, String> {
+    let res = db.sync_import_library_state(&payload)?;
+    let _ = app.emit(
+        "panel://library-updated",
+        serde_json::json!({ "synced": res.updated_comics }),
+    );
+    Ok(res)
+}
+
 fn focus_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
@@ -1159,6 +1180,8 @@ pub fn run() {
             get_desktop_prefs,
             set_desktop_prefs,
             set_tray_enabled,
+            sync_export_library_state,
+            sync_import_library_state,
         ])
         .setup(|app| {
             let data_dir = app

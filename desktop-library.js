@@ -1734,6 +1734,7 @@ export function initDesktopLibrary({ PanelApp, store } = {}) {
     refresh: refreshAll,
     syncDesktopCacheSettings,
   };
+  window.PanelDesktopLibrary = api;
   window.PanelDesktop = Object.assign(window.PanelDesktop || {}, api);
   return api;
 }

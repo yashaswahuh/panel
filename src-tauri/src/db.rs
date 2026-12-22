@@ -178,6 +178,46 @@ pub struct AdjacentIssues {
     pub next_comic: Option<AdjacentIssue>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncComicProgress {
+    pub key: String,
+    pub filename: String,
+    pub file_size: i64,
+    pub title: String,
+    pub series: String,
+    pub issue_num: String,
+    pub current_page: i64,
+    pub page_count: i64,
+    pub saved_zoom: f64,
+    pub read_status: String,
+    pub is_favorite: bool,
+    pub tags: Vec<String>,
+    pub bookmarks: Vec<i64>,
+    pub last_opened_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncCustomList {
+    pub name: String,
+    pub description: String,
+    pub items: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncLibraryExport {
+    pub comic_progress: Vec<SyncComicProgress>,
+    pub favorites: Vec<String>,
+    pub tags: HashMap<String, Vec<String>>,
+    pub custom_lists: Vec<SyncCustomList>,
+    pub series_prefs: Vec<SeriesPrefs>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SyncImportResult {
+    pub updated_comics: usize,
+    pub updated_lists: usize,
+}
+
 #[derive(Debug, Clone)]
 pub struct ScannedComicInput {
     pub folder_id: i64,
@@ -1594,6 +1634,445 @@ impl Database {
             next_comic,
         })
     }
+
+    pub fn sync_export_library_state(&self) -> Result<SyncLibraryExport, String> {
+        let all = self.query_comics(&ComicQuery {
+            sort_by: Some("id".to_string()),
+            sort_dir: Some("asc".to_string()),
+            limit: Some(50000),
+            offset: Some(0),
+            ..Default::default()
+        })?;
+
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+
+        // Load all bookmarks grouped by comic_id
+        let mut bm_map: HashMap<i64, Vec<i64>> = HashMap::new();
+        {
+            let mut stmt = conn
+                .prepare("SELECT comic_id, page FROM bookmarks ORDER BY page ASC")
+                .map_err(|e| format!("sync export bookmarks failed: {e}"))?;
+            let rows = stmt
+                .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))
+                .map_err(|e| format!("sync export bookmarks map failed: {e}"))?;
+            for r in rows {
+                let (cid, page) = r.map_err(|e| format!("bm row error: {e}"))?;
+                bm_map.entry(cid).or_default().push(page);
+            }
+        }
+
+        // Load all series_prefs
+        let mut series_prefs = Vec::new();
+        {
+            let mut stmt = conn
+                .prepare("SELECT series_key, mode, fit, bg, updated_at FROM series_prefs ORDER BY series_key ASC")
+                .map_err(|e| format!("sync export series_prefs failed: {e}"))?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok(SeriesPrefs {
+                        series_key: r.get(0)?,
+                        mode: r.get(1)?,
+                        fit: r.get(2)?,
+                        bg: r.get(3)?,
+                        updated_at: r.get(4)?,
+                    })
+                })
+                .map_err(|e| format!("sync export series_prefs map failed: {e}"))?;
+            for r in rows {
+                series_prefs.push(r.map_err(|e| format!("sp row error: {e}"))?);
+            }
+        }
+
+        let mut key_by_id: HashMap<i64, String> = HashMap::with_capacity(all.items.len());
+        let mut comic_progress = Vec::new();
+        let mut favorites = Vec::new();
+        let mut tags_map: HashMap<String, Vec<String>> = HashMap::new();
+
+        for c in all.items {
+            let key = format!("{}::{}", c.filename, c.file_size);
+            key_by_id.insert(c.id, key.clone());
+            let bookmarks = bm_map.remove(&c.id).unwrap_or_default();
+
+            if c.is_favorite {
+                favorites.push(key.clone());
+            }
+            if !c.tags.is_empty() {
+                tags_map.insert(key.clone(), c.tags.clone());
+            }
+
+            let has_state = c.current_page > 0
+                || c.read_status != "unread"
+                || c.is_favorite
+                || !c.tags.is_empty()
+                || !bookmarks.is_empty()
+                || c.last_opened_at.is_some();
+
+            if has_state {
+                comic_progress.push(SyncComicProgress {
+                    key,
+                    filename: c.filename,
+                    file_size: c.file_size,
+                    title: c.title,
+                    series: c.series,
+                    issue_num: c.issue_num,
+                    current_page: c.current_page,
+                    page_count: c.page_count,
+                    saved_zoom: c.saved_zoom,
+                    read_status: c.read_status,
+                    is_favorite: c.is_favorite,
+                    tags: c.tags,
+                    bookmarks,
+                    last_opened_at: c.last_opened_at,
+                });
+            }
+        }
+
+        // Load custom lists with comic keys
+        let mut custom_lists = Vec::new();
+        {
+            let mut stmt = conn
+                .prepare("SELECT id, name, description FROM reading_lists ORDER BY created_at ASC")
+                .map_err(|e| format!("sync export lists failed: {e}"))?;
+            let lists_raw: Vec<(i64, String, String)> = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .map_err(|e| format!("sync export lists map failed: {e}"))?
+                .filter_map(Result::ok)
+                .collect();
+
+            for (lid, name, description) in lists_raw {
+                let mut istmt = conn
+                    .prepare(
+                        "SELECT comic_id FROM reading_list_items WHERE list_id = ?1 ORDER BY position ASC",
+                    )
+                    .map_err(|e| format!("sync export list items failed: {e}"))?;
+                let items: Vec<String> = istmt
+                    .query_map(params![lid], |r| r.get::<_, i64>(0))
+                    .map_err(|e| format!("sync export list items map failed: {e}"))?
+                    .filter_map(Result::ok)
+                    .filter_map(|cid| key_by_id.get(&cid).cloned())
+                    .collect();
+                custom_lists.push(SyncCustomList {
+                    name,
+                    description,
+                    items,
+                });
+            }
+        }
+
+        Ok(SyncLibraryExport {
+            comic_progress,
+            favorites,
+            tags: tags_map,
+            custom_lists,
+            series_prefs,
+        })
+    }
+
+    pub fn sync_import_library_state(
+        &self,
+        payload: &serde_json::Value,
+    ) -> Result<SyncImportResult, String> {
+        let all = self.query_comics(&ComicQuery {
+            sort_by: Some("id".to_string()),
+            sort_dir: Some("asc".to_string()),
+            limit: Some(50000),
+            offset: Some(0),
+            ..Default::default()
+        })?;
+
+        let mut by_key: HashMap<String, i64> = HashMap::new();
+        let mut by_filename: HashMap<String, i64> = HashMap::new();
+        let mut by_series_issue: HashMap<String, i64> = HashMap::new();
+        let mut existing_by_id: HashMap<i64, ComicRecord> = HashMap::new();
+
+        for c in all.items {
+            let key = format!("{}::{}", c.filename.to_ascii_lowercase(), c.file_size);
+            by_key.entry(key).or_insert(c.id);
+            by_filename
+                .entry(c.filename.to_ascii_lowercase())
+                .or_insert(c.id);
+            let s = c.series.trim().to_ascii_lowercase();
+            let n = c.issue_num.trim().to_ascii_lowercase();
+            if !s.is_empty() && !n.is_empty() {
+                by_series_issue.entry(format!("{s}::{n}")).or_insert(c.id);
+            }
+            existing_by_id.insert(c.id, c);
+        }
+
+        let resolve_comic = |key: Option<&str>,
+                             filename: Option<&str>,
+                             series: Option<&str>,
+                             issue_num: Option<&str>|
+         -> Option<i64> {
+            if let Some(k) = key.map(str::trim).filter(|s| !s.is_empty()) {
+                if let Some(&id) = by_key.get(&k.to_ascii_lowercase()) {
+                    return Some(id);
+                }
+                if let Some((fname, _)) = k.split_once("::") {
+                    if let Some(&id) = by_filename.get(&fname.to_ascii_lowercase()) {
+                        return Some(id);
+                    }
+                }
+                if let Some(&id) = by_filename.get(&k.to_ascii_lowercase()) {
+                    return Some(id);
+                }
+            }
+            if let Some(f) = filename.map(str::trim).filter(|s| !s.is_empty()) {
+                if let Some(&id) = by_filename.get(&f.to_ascii_lowercase()) {
+                    return Some(id);
+                }
+            }
+            if let (Some(s), Some(n)) = (
+                series.map(str::trim).filter(|s| !s.is_empty()),
+                issue_num.map(str::trim).filter(|s| !s.is_empty()),
+            ) {
+                if let Some(&id) =
+                    by_series_issue.get(&format!("{}::{}", s.to_ascii_lowercase(), n.to_ascii_lowercase()))
+                {
+                    return Some(id);
+                }
+            }
+            None
+        };
+
+        let mut updated_ids: std::collections::HashSet<i64> = std::collections::HashSet::new();
+
+        // 1. Merge comicProgress / comic_progress (array OR map)
+        let progress_val = payload
+            .get("comicProgress")
+            .or_else(|| payload.get("comic_progress"));
+
+        let mut progress_entries: Vec<(Option<String>, serde_json::Value)> = Vec::new();
+        if let Some(arr) = progress_val.and_then(|v| v.as_array()) {
+            for item in arr {
+                let k = item
+                    .get("key")
+                    .or_else(|| item.get("id"))
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string);
+                progress_entries.push((k, item.clone()));
+            }
+        } else if let Some(obj) = progress_val.and_then(|v| v.as_object()) {
+            for (k, item) in obj {
+                progress_entries.push((Some(k.clone()), item.clone()));
+            }
+        }
+
+        for (entry_key, item) in progress_entries {
+            let fname = item.get("filename").and_then(|v| v.as_str());
+            let series = item.get("series").and_then(|v| v.as_str());
+            let issue_num = item.get("issue_num").or_else(|| item.get("issueNum")).and_then(|v| v.as_str());
+            let Some(cid) = resolve_comic(entry_key.as_deref(), fname, series, issue_num) else {
+                continue;
+            };
+            let Some(cur_rec) = existing_by_id.get(&cid) else {
+                continue;
+            };
+
+            let imp_page = item
+                .get("current_page")
+                .or_else(|| item.get("currentPage"))
+                .or_else(|| item.get("page"))
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            let imp_total = item
+                .get("page_count")
+                .or_else(|| item.get("totalPages"))
+                .and_then(|v| v.as_i64())
+                .filter(|&n| n > 0);
+            let imp_zoom = item
+                .get("saved_zoom")
+                .or_else(|| item.get("savedZoom"))
+                .or_else(|| item.get("zoom"))
+                .and_then(|v| v.as_f64());
+            let imp_status = item
+                .get("read_status")
+                .or_else(|| item.get("readStatus"))
+                .and_then(|v| v.as_str());
+            let imp_fav = item
+                .get("is_favorite")
+                .or_else(|| item.get("isFavorite"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+
+            let merged_status = match (cur_rec.read_status.as_str(), imp_status) {
+                ("read" | "finished", _) => Some(cur_rec.read_status.clone()),
+                (_, Some("read" | "finished")) => Some("finished".to_string()),
+                ("reading", _) => Some("reading".to_string()),
+                (_, Some(s)) if !s.is_empty() => Some(s.to_string()),
+                _ => None,
+            };
+
+            let merged_page = cur_rec.current_page.max(imp_page);
+            let mut merged_tags = cur_rec.tags.clone();
+            if let Some(tag_arr) = item.get("tags").and_then(|v| v.as_array()) {
+                for tv in tag_arr {
+                    if let Some(ts) = tv.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                        if !merged_tags.iter().any(|x| x.eq_ignore_ascii_case(ts)) {
+                            merged_tags.push(ts.to_string());
+                        }
+                    }
+                }
+            }
+
+            let patch = ComicPatch {
+                current_page: Some(merged_page),
+                page_count: imp_total,
+                saved_zoom: imp_zoom,
+                read_status: merged_status,
+                is_favorite: if cur_rec.is_favorite || imp_fav {
+                    Some(true)
+                } else {
+                    None
+                },
+                tags: if merged_tags != cur_rec.tags {
+                    Some(merged_tags)
+                } else {
+                    None
+                },
+                ..Default::default()
+            };
+            self.update_comics(&[cid], &patch)?;
+
+            if let Some(bm_arr) = item.get("bookmarks").and_then(|v| v.as_array()) {
+                let existing_bms: std::collections::HashSet<i64> = self
+                    .list_bookmarks(cid)?
+                    .into_iter()
+                    .map(|b| b.page)
+                    .collect();
+                for bv in bm_arr {
+                    if let Some(page) = bv.as_i64() {
+                        if page >= 0 && !existing_bms.contains(&page) {
+                            let _ = self.toggle_bookmark(cid, page, None);
+                        }
+                    }
+                }
+            }
+            updated_ids.insert(cid);
+        }
+
+        // 2. Merge top-level favorites array
+        if let Some(fav_arr) = payload.get("favorites").and_then(|v| v.as_array()) {
+            for fv in fav_arr {
+                if let Some(fk) = fv.as_str() {
+                    if let Some(cid) = resolve_comic(Some(fk), Some(fk), None, None) {
+                        self.update_comics(
+                            &[cid],
+                            &ComicPatch {
+                                is_favorite: Some(true),
+                                ..Default::default()
+                            },
+                        )?;
+                        updated_ids.insert(cid);
+                    }
+                }
+            }
+        }
+
+        // 3. Merge top-level tags map
+        if let Some(tags_obj) = payload.get("tags").and_then(|v| v.as_object()) {
+            for (k, v) in tags_obj {
+                let Some(cid) = resolve_comic(Some(k), Some(k), None, None) else {
+                    continue;
+                };
+                let Some(arr) = v.as_array() else {
+                    continue;
+                };
+                let mut merged = self
+                    .get_comic_by_id(cid)?
+                    .map(|c| c.tags)
+                    .unwrap_or_default();
+                let before_len = merged.len();
+                for tv in arr {
+                    if let Some(ts) = tv.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                        if !merged.iter().any(|x| x.eq_ignore_ascii_case(ts)) {
+                            merged.push(ts.to_string());
+                        }
+                    }
+                }
+                if merged.len() != before_len {
+                    self.update_comics(
+                        &[cid],
+                        &ComicPatch {
+                            tags: Some(merged),
+                            ..Default::default()
+                        },
+                    )?;
+                    updated_ids.insert(cid);
+                }
+            }
+        }
+
+        // 4. Merge customLists / custom_lists
+        let mut updated_lists = 0usize;
+        let lists_val = payload
+            .get("customLists")
+            .or_else(|| payload.get("custom_lists"));
+        if let Some(list_arr) = lists_val.and_then(|v| v.as_array()) {
+            let existing_lists = self.get_lists()?;
+            for lv in list_arr {
+                let Some(name) = lv.get("name").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) else {
+                    continue;
+                };
+                let desc = lv.get("description").and_then(|v| v.as_str());
+                let list_id = if let Some(found) = existing_lists
+                    .iter()
+                    .find(|el| el.name.eq_ignore_ascii_case(name))
+                {
+                    found.id
+                } else {
+                    self.create_list(name, desc)?.id
+                };
+
+                let mut matched_ids = Vec::new();
+                if let Some(items) = lv.get("items").and_then(|v| v.as_array()) {
+                    for iv in items {
+                        if let Some(s) = iv.as_str() {
+                            if let Some(cid) = resolve_comic(Some(s), Some(s), None, None) {
+                                matched_ids.push(cid);
+                            }
+                        } else if let Some(obj) = iv.as_object() {
+                            let k = obj.get("key").or_else(|| obj.get("id")).and_then(|v| v.as_str());
+                            let f = obj.get("filename").and_then(|v| v.as_str());
+                            if let Some(cid) = resolve_comic(k, f, None, None) {
+                                matched_ids.push(cid);
+                            }
+                        }
+                    }
+                }
+                if !matched_ids.is_empty() {
+                    self.add_to_list(list_id, &matched_ids)?;
+                }
+                updated_lists += 1;
+            }
+        }
+
+        // 5. Merge seriesPrefs / series_prefs
+        let sp_val = payload
+            .get("seriesPrefs")
+            .or_else(|| payload.get("series_prefs"));
+        if let Some(sp_arr) = sp_val.and_then(|v| v.as_array()) {
+            for sp in sp_arr {
+                let key = sp
+                    .get("series_key")
+                    .or_else(|| sp.get("seriesKey"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if key.trim().is_empty() {
+                    continue;
+                }
+                let mode = sp.get("mode").and_then(|v| v.as_str()).unwrap_or("ltr");
+                let fit = sp.get("fit").and_then(|v| v.as_str()).unwrap_or("fit-screen");
+                let bg = sp.get("bg").and_then(|v| v.as_str()).unwrap_or("black");
+                let _ = self.set_series_prefs(key, mode, fit, bg);
+            }
+        }
+
+        Ok(SyncImportResult {
+            updated_comics: updated_ids.len(),
+            updated_lists,
+        })
+    }
 }
 
 fn map_comic_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ComicRecord> {
@@ -1817,5 +2296,62 @@ mod tests {
         assert_eq!(db.list_smart_filters().unwrap().len(), 1);
         db.delete_smart_filter(sf.id).unwrap();
         assert_eq!(db.list_smart_filters().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn sync_export_and_import_round_trip_merges_non_destructively() {
+        let db1 = Database::open_in_memory().unwrap();
+        let f1 = db1.add_folder("C:/Comics", Some("Comics")).unwrap();
+        let id1 = db1
+            .upsert_scanned_comic(&sample_input(f1.id, "sw1.cbz", "Secret Wars", "1", "h1"))
+            .unwrap();
+        db1.update_comics(
+            &[id1],
+            &ComicPatch {
+                current_page: Some(12),
+                saved_zoom: Some(1.5),
+                read_status: Some("reading".to_string()),
+                is_favorite: Some(true),
+                tags: Some(vec!["Event".to_string()]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        db1.toggle_bookmark(id1, 7, None).unwrap();
+        db1.set_series_prefs("secret wars", "ltr", "fit-width", "charcoal")
+            .unwrap();
+        let l1 = db1.create_list("Favorites List", None).unwrap();
+        db1.add_to_list(l1.id, &[id1]).unwrap();
+
+        let exported = db1.sync_export_library_state().unwrap();
+        assert_eq!(exported.comic_progress.len(), 1);
+        assert_eq!(exported.favorites, vec!["sw1.cbz::1024"]);
+        assert_eq!(exported.custom_lists.len(), 1);
+        assert_eq!(exported.series_prefs.len(), 1);
+
+        // Import into a second DB that already has sw1.cbz + an extra sw2.cbz
+        let db2 = Database::open_in_memory().unwrap();
+        let f2 = db2.add_folder("D:/Comics", Some("Comics")).unwrap();
+        let id2 = db2
+            .upsert_scanned_comic(&sample_input(f2.id, "sw1.cbz", "Secret Wars", "1", "h1"))
+            .unwrap();
+        let id_extra = db2
+            .upsert_scanned_comic(&sample_input(f2.id, "sw2.cbz", "Secret Wars", "2", "h2"))
+            .unwrap();
+
+        let payload = serde_json::to_value(&exported).unwrap();
+        let res = db2.sync_import_library_state(&payload).unwrap();
+        assert_eq!(res.updated_comics, 1);
+        assert_eq!(res.updated_lists, 1);
+
+        let rec = db2.get_comic_by_id(id2).unwrap().unwrap();
+        assert_eq!(rec.current_page, 12);
+        assert_eq!(rec.read_status, "reading");
+        assert!(rec.is_favorite);
+        assert_eq!(rec.tags, vec!["Event"]);
+        assert_eq!(db2.list_bookmarks(id2).unwrap()[0].page, 7);
+        assert!(db2.get_series_prefs("secret wars").unwrap().is_some());
+        // Existing extra comic untouched
+        assert!(db2.get_comic_by_id(id_extra).unwrap().is_some());
     }
 }

@@ -18,6 +18,9 @@ export const STORAGE_KEYS = Object.freeze({
   customLists: 'panel_custom_lists_v1',
   readingDates: 'reading_activity_dates_v1',
   readerPrefs: 'panel_reader_prefs_v1',
+  readerShortcuts: 'panel_reader_shortcuts_v1',
+  comicFavorites: 'panel_comic_favorites_v1',
+  comicTags: 'panel_comic_tags_v1',
   libraryFolders: 'panel_library_folders_v1',
 });
 
@@ -442,6 +445,39 @@ export function createProgressStore(storage = resolveDefaultStorage()) {
       const merged = { ...DEFAULT_READER_PREFS, ...(prefs || {}) };
       safeWriteJson(storage, STORAGE_KEYS.readerPrefs, merged);
       return merged;
+    },
+
+    getReaderShortcuts() {
+      const raw = safeReadJson(storage, STORAGE_KEYS.readerShortcuts, {});
+      return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    },
+
+    setReaderShortcuts(shortcuts) {
+      const clean = shortcuts && typeof shortcuts === 'object' && !Array.isArray(shortcuts) ? shortcuts : {};
+      safeWriteJson(storage, STORAGE_KEYS.readerShortcuts, clean);
+      return clean;
+    },
+
+    getFavorites() {
+      const arr = safeReadJson(storage, STORAGE_KEYS.comicFavorites, []);
+      return Array.isArray(arr) ? Array.from(new Set(arr.map(String).filter(Boolean))) : [];
+    },
+
+    setFavorites(favs) {
+      const normalized = Array.from(new Set((Array.isArray(favs) ? favs : []).map(String).filter(Boolean)));
+      safeWriteJson(storage, STORAGE_KEYS.comicFavorites, normalized);
+      return normalized;
+    },
+
+    getComicTags() {
+      const raw = safeReadJson(storage, STORAGE_KEYS.comicTags, {});
+      return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    },
+
+    setComicTags(tagsMap) {
+      const clean = tagsMap && typeof tagsMap === 'object' && !Array.isArray(tagsMap) ? tagsMap : {};
+      safeWriteJson(storage, STORAGE_KEYS.comicTags, clean);
+      return clean;
     },
 
     getLibraryFolders() {

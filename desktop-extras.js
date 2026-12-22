@@ -383,11 +383,25 @@ export function initDesktopExtras({ PanelApp, store } = {}) {
     })
     .catch(() => {});
 
+  async function exportSyncState() {
+    return invoke('sync_export_library_state').catch(() => null);
+  }
+
+  async function importSyncState(payload) {
+    const res = await invoke('sync_import_library_state', { payload }).catch(() => null);
+    if (window.PanelDesktopLibrary && typeof window.PanelDesktopLibrary.refresh === 'function') {
+      await window.PanelDesktopLibrary.refresh();
+    }
+    return res;
+  }
+
   const api = {
     openDownloadsPanel,
     closeDownloadsPanel,
     enqueueDownload,
     syncDesktopPrefsUI,
+    exportSyncState,
+    importSyncState,
   };
   window.PanelDesktop = Object.assign(window.PanelDesktop || {}, api);
   return api;

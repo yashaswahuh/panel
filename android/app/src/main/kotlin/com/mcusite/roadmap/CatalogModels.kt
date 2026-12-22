@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.time.Instant
 import java.time.LocalDate
 import java.util.concurrent.ConcurrentHashMap
 
@@ -1303,14 +1304,85 @@ class ProgressStore(context: Context) {
         prefs.edit().putString("custom_lists_v1", customListsToJsonArray(lists).toString()).apply()
     }
 
+    fun loadFavorites(): Set<String> =
+        prefs.getStringSet("comic_favorites_v1", emptySet())
+            ?.map { it.trim() }
+            ?.filter { it.isNotBlank() }
+            ?.toSet()
+            ?: emptySet()
+
+    fun saveFavorites(favorites: Set<String>) {
+        val normalized = favorites.map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        prefs.edit().putStringSet("comic_favorites_v1", normalized).apply()
+    }
+
+    fun loadComicTags(): Map<String, List<String>> {
+        val raw = prefs.getString("comic_tags_v1", null) ?: return emptyMap()
+        return try {
+            val obj = JSONObject(raw)
+            buildMap {
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next().trim()
+                    if (k.isBlank()) continue
+                    val arr = obj.optJSONArray(k) ?: continue
+                    val list = buildList {
+                        for (i in 0 until arr.length()) {
+                            val tag = arr.optString(i).trim()
+                            if (tag.isNotBlank()) add(tag)
+                        }
+                    }.distinct()
+                    if (list.isNotEmpty()) put(k, list)
+                }
+            }
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    fun saveComicTags(tags: Map<String, List<String>>) {
+        val obj = JSONObject()
+        tags.forEach { (rawKey, rawList) ->
+            val key = rawKey.trim()
+            if (key.isBlank()) return@forEach
+            val clean = rawList.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+            if (clean.isNotEmpty()) {
+                obj.put(key, JSONArray().apply { clean.forEach { put(it) } })
+            }
+        }
+        prefs.edit().putString("comic_tags_v1", obj.toString()).apply()
+    }
+
+    fun loadSyncedComicProgress(): List<ImportedComicProgress> {
+        val raw = prefs.getString("synced_comic_progress_v1", null) ?: return emptyList()
+        return try {
+            parseComicProgressJsonArray(JSONArray(raw))
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun saveSyncedComicProgress(items: List<ImportedComicProgress>) {
+        val arr = JSONArray()
+        items.forEach { cp -> arr.put(comicProgressToJsonObject(cp)) }
+        prefs.edit().putString("synced_comic_progress_v1", arr.toString()).apply()
+    }
+
     fun exportJson(
         readIds: Set<String>,
         bookmarks: Set<String> = emptySet(),
         sources: List<ComicSource> = emptyList(),
         customLists: List<CustomReadingList> = emptyList(),
+        library: List<ComicLibraryEntry> = loadLibrary(),
+        favorites: Set<String> = loadFavorites(),
+        tags: Map<String, List<String>> = loadComicTags(),
     ): String {
-        val readArr = JSONArray().apply { readIds.sorted().forEach { put(it) } }
-        val bmArr = JSONArray().apply { bookmarks.sorted().forEach { put(it) } }
+        val readArr = JSONArray().apply {
+            readIds.map { it.trim() }.filter { it.isNotBlank() }.distinct().sorted().forEach { put(it) }
+        }
+        val bmArr = JSONArray().apply {
+            bookmarks.map { it.trim() }.filter { it.isNotBlank() }.distinct().sorted().forEach { put(it) }
+        }
         val customArr = JSONArray()
         sources.filter { !it.builtIn }.forEach { s ->
             customArr.put(
@@ -1319,50 +1391,503 @@ class ProgressStore(context: Context) {
                     .put("name", s.name)
                     .put("urlTemplate", s.urlTemplate)
                     .put("isDirectDownload", s.isDirectDownload)
-                    .put("enabled", s.enabled),
+                    .put("enabled", s.enabled)
+                    .put("builtIn", false),
             )
         }
+
+        val normalizedFavs = favorites.map { it.trim() }.filter { it.isNotBlank() }.toMutableSet()
+        val mergedTags = tags.mapValues { (_, v) -> v.map { it.trim() }.filter { it.isNotBlank() }.distinct() }
+            .filterKeys { it.isNotBlank() }
+            .toMutableMap()
+
+        val progressArr = JSONArray()
+        val coveredKeys = HashSet<String>()
+        val coveredFilenames = HashSet<String>()
+        val coveredTitles = HashSet<String>()
+
+        library.forEach { e ->
+            val parsed = parseSeriesIssueKey(e.title) ?: parseSeriesIssueKey(e.originalFileName)
+            val fileKey = e.originalFileName?.takeIf { it.isNotBlank() }
+            val entryTags = buildList {
+                mergedTags[e.id]?.let { addAll(it) }
+                if (fileKey != null) mergedTags[fileKey]?.let { addAll(it) }
+            }.distinct()
+            val isFav = (e.id in normalizedFavs) || (fileKey != null && fileKey in normalizedFavs)
+            val readStatus = when {
+                e.totalPages > 0 && e.currentPage >= e.totalPages - 1 -> "read"
+                e.currentPage > 0 -> "reading"
+                else -> "unread"
+            }
+            coveredKeys.add(e.id)
+            if (fileKey != null) {
+                coveredKeys.add(fileKey)
+                coveredFilenames.add(fileKey.lowercase())
+            }
+            coveredTitles.add(e.title.lowercase())
+
+            val obj = JSONObject()
+                .put("key", e.id)
+                .put("id", e.id)
+                .put("title", e.title)
+                .put("format", e.format)
+                .put("currentPage", e.currentPage)
+                .put("totalPages", e.totalPages)
+                .put("savedZoom", e.savedZoom.toDouble())
+                .put("readStatus", readStatus)
+                .put("isFavorite", isFav)
+                .put("tags", JSONArray().apply { entryTags.forEach { put(it) } })
+                .put("bookmarks", JSONArray().apply { e.bookmarkedPages.sorted().forEach { put(it) } })
+                .put("lastOpenedAt", e.lastOpenedAt)
+            if (fileKey != null) {
+                obj.put("filename", fileKey)
+            }
+            if (parsed != null) {
+                obj.put("series", parsed.first)
+                obj.put("issue_num", parsed.second.toString())
+            }
+            progressArr.put(obj)
+        }
+
+        // Preserve any remote comicProgress entries imported from other platforms not yet present locally.
+        loadSyncedComicProgress().forEach { cp ->
+            val matchedLocal = cp.key in coveredKeys ||
+                cp.id in coveredKeys ||
+                (!cp.filename.isNullOrBlank() && cp.filename.lowercase() in coveredFilenames) ||
+                cp.title.lowercase() in coveredTitles
+            if (!matchedLocal) {
+                if (cp.isFavorite) normalizedFavs.add(cp.key)
+                if (cp.tags.isNotEmpty() && cp.key !in mergedTags) mergedTags[cp.key] = cp.tags
+                progressArr.put(comicProgressToJsonObject(cp))
+            }
+        }
+
+        val favArr = JSONArray().apply { normalizedFavs.sorted().forEach { put(it) } }
+        val tagsObj = JSONObject()
+        mergedTags.keys.sorted().forEach { k ->
+            val list = mergedTags[k].orEmpty()
+            if (list.isNotEmpty()) {
+                tagsObj.put(k, JSONArray().apply { list.forEach { put(it) } })
+            }
+        }
+
+        val a11y = loadA11y()
+        val settingsObj = JSONObject()
+            .put("themeMode", loadThemeMode())
+            .put("amoled", isAmoledDark())
+            .put("dynamicColor", isDynamicColor())
+            .put("accent", loadAccent())
+            .put("defaultGridView", isGridDefault())
+            .apply {
+                loadSelectedGuideId()?.let { put("selectedGuide", it) }
+            }
+            .put(
+                "a11y",
+                JSONObject()
+                    .put("fontScale", a11y.fontScale.toDouble())
+                    .put("highContrast", a11y.highContrast)
+                    .put("dyslexiaSpacing", a11y.dyslexiaSpacing)
+                    .put("dyslexia", a11y.dyslexiaSpacing),
+            )
+            .put(
+                "readerPrefs",
+                JSONObject()
+                    .put("mode", loadReaderMode())
+                    .put("fit", loadReaderFit())
+                    .put("bg", loadReaderBg())
+                    .put("tapZonesEnabled", isTapZonesEnabled())
+                    .put("volumeKeysEnabled", isVolumeKeysEnabled()),
+            )
+
+        val readingDatesArr = JSONArray().apply { loadReadingDates().sorted().forEach { put(it) } }
+
         return JSONObject()
+            .put("version", 2)
+            .put("app", "panel")
+            .put("exportedAt", Instant.now().toString())
             .put("readIds", readArr)
             .put("bookmarks", bmArr)
             .put("customSources", customArr)
             .put("customLists", customListsToJsonArray(customLists))
+            .put("comicProgress", progressArr)
+            .put("favorites", favArr)
+            .put("tags", tagsObj)
+            .put("readingDates", readingDatesArr)
+            .put("settings", settingsObj)
             .toString(2)
     }
+
+    data class ImportedComicProgress(
+        val key: String,
+        val id: String,
+        val filename: String? = null,
+        val title: String,
+        val series: String? = null,
+        val issueNum: String? = null,
+        val format: String = "CBZ",
+        val currentPage: Int = 0,
+        val totalPages: Int = 0,
+        val savedZoom: Float = 1f,
+        val readStatus: String = "unread",
+        val isFavorite: Boolean = false,
+        val tags: List<String> = emptyList(),
+        val bookmarks: Set<Int> = emptySet(),
+        val lastOpenedAt: Long = 0L,
+    )
+
+    data class ImportedSettings(
+        val themeMode: String? = null,
+        val amoled: Boolean? = null,
+        val dynamicColor: Boolean? = null,
+        val accent: String? = null,
+        val defaultGridView: Boolean? = null,
+        val selectedGuide: String? = null,
+        val a11y: A11ySettings? = null,
+        val readerMode: String? = null,
+        val readerFit: String? = null,
+        val readerBg: String? = null,
+        val tapZonesEnabled: Boolean? = null,
+        val volumeKeysEnabled: Boolean? = null,
+    )
 
     data class ImportResult(
         val readIds: Set<String>,
         val bookmarks: Set<String>?,
         val customSources: List<ComicSource>?,
         val customLists: List<CustomReadingList>?,
+        val version: Int = 1,
+        val comicProgress: List<ImportedComicProgress>? = null,
+        val favorites: Set<String>? = null,
+        val tags: Map<String, List<String>>? = null,
+        val settings: ImportedSettings? = null,
+        val readingDates: Set<String>? = null,
     )
+
+    private fun comicProgressToJsonObject(cp: ImportedComicProgress): JSONObject =
+        JSONObject()
+            .put("key", cp.key)
+            .put("id", cp.id)
+            .apply {
+                if (!cp.filename.isNullOrBlank()) put("filename", cp.filename)
+                if (!cp.series.isNullOrBlank()) put("series", cp.series)
+                if (!cp.issueNum.isNullOrBlank()) put("issue_num", cp.issueNum)
+            }
+            .put("title", cp.title)
+            .put("format", cp.format)
+            .put("currentPage", cp.currentPage)
+            .put("totalPages", cp.totalPages)
+            .put("savedZoom", cp.savedZoom.toDouble())
+            .put("readStatus", cp.readStatus)
+            .put("isFavorite", cp.isFavorite)
+            .put("tags", JSONArray().apply { cp.tags.forEach { put(it) } })
+            .put("bookmarks", JSONArray().apply { cp.bookmarks.sorted().forEach { put(it) } })
+            .put("lastOpenedAt", cp.lastOpenedAt)
+
+    private fun parseComicProgressJsonArray(arr: JSONArray): List<ImportedComicProgress> = buildList {
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val key = o.optString("key").trim()
+                .ifBlank { o.optString("id").trim() }
+                .ifBlank { o.optString("filename").trim() }
+            val filename = o.optString("filename").trim()
+                .ifBlank { o.optString("originalFileName").trim() }
+                .takeIf { it.isNotBlank() }
+            val title = o.optString("title").trim()
+                .ifBlank { filename ?: key }
+            if (key.isBlank() && title.isBlank()) continue
+            val resolvedKey = key.ifBlank { title }
+            val id = o.optString("id").trim().ifBlank { resolvedKey }
+            val currentPage = (if (o.has("currentPage")) o.optInt("currentPage", 0) else o.optInt("current_page", 0))
+                .coerceAtLeast(0)
+            val totalPages = (if (o.has("totalPages")) o.optInt("totalPages", 0) else o.optInt("page_count", 0))
+                .coerceAtLeast(0)
+            val zoomRaw = if (o.has("savedZoom")) o.optDouble("savedZoom", 1.0) else o.optDouble("saved_zoom", 1.0)
+            val savedZoom = if (zoomRaw.isFinite() && zoomRaw > 0.0) zoomRaw.toFloat().coerceIn(1f, 10f) else 1f
+            val readStatus = o.optString("readStatus").trim()
+                .ifBlank { o.optString("read_status").trim() }
+                .ifBlank {
+                    when {
+                        totalPages > 0 && currentPage >= totalPages - 1 -> "read"
+                        currentPage > 0 -> "reading"
+                        else -> "unread"
+                    }
+                }
+            val isFav = if (o.has("isFavorite")) o.optBoolean("isFavorite", false) else o.optBoolean("is_favorite", false)
+            val itemTags = o.optJSONArray("tags")?.let { tArr ->
+                buildList {
+                    for (j in 0 until tArr.length()) {
+                        val t = tArr.optString(j).trim()
+                        if (t.isNotBlank()) add(t)
+                    }
+                }.distinct()
+            } ?: emptyList()
+            val bmArr = o.optJSONArray("bookmarks") ?: o.optJSONArray("bookmarkedPages")
+            val itemBookmarks = bmArr?.let { bArr ->
+                buildSet {
+                    for (j in 0 until bArr.length()) {
+                        val p = bArr.optInt(j, -1)
+                        if (p >= 0) add(p)
+                    }
+                }
+            } ?: emptySet()
+            val lastOpenedAt = if (o.has("lastOpenedAt")) o.optLong("lastOpenedAt", 0L) else o.optLong("last_opened_at", 0L)
+            add(
+                ImportedComicProgress(
+                    key = resolvedKey,
+                    id = id,
+                    filename = filename,
+                    title = title.ifBlank { resolvedKey },
+                    series = o.optString("series").trim().takeIf { it.isNotBlank() },
+                    issueNum = o.optString("issue_num").trim()
+                        .ifBlank { o.optString("issueNum").trim() }
+                        .takeIf { it.isNotBlank() },
+                    format = o.optString("format", "CBZ").trim().ifBlank { "CBZ" }.uppercase(),
+                    currentPage = currentPage,
+                    totalPages = totalPages,
+                    savedZoom = savedZoom,
+                    readStatus = readStatus,
+                    isFavorite = isFav,
+                    tags = itemTags,
+                    bookmarks = itemBookmarks,
+                    lastOpenedAt = lastOpenedAt.coerceAtLeast(0L),
+                ),
+            )
+        }
+    }
+
+    private fun parseImportedSettings(obj: JSONObject): ImportedSettings {
+        val currentA11y = loadA11y()
+        val themeMode = obj.optString("themeMode").trim().takeIf { it in setOf("dark", "light", "system") }
+        val amoled = if (obj.has("amoled") && !obj.isNull("amoled")) obj.optBoolean("amoled") else null
+        val dynamicColor = if (obj.has("dynamicColor") && !obj.isNull("dynamicColor")) obj.optBoolean("dynamicColor") else null
+        val accent = obj.optString("accent").trim().takeIf { it.isNotBlank() }
+        val defaultGridView = if (obj.has("defaultGridView") && !obj.isNull("defaultGridView")) obj.optBoolean("defaultGridView") else null
+        val selectedGuide = obj.optString("selectedGuide").trim().takeIf { it.isNotBlank() }
+
+        val a11yObj = obj.optJSONObject("a11y")
+        val a11y = a11yObj?.let { a ->
+            val rawScale = a.opt("fontScale")
+            val parsedScale = when (rawScale) {
+                is Number -> rawScale.toFloat().coerceIn(0.8f, 1.5f)
+                is String -> when (rawScale.trim().lowercase()) {
+                    "sm" -> 0.9f
+                    "md" -> 1.0f
+                    "lg" -> 1.15f
+                    "xl" -> 1.3f
+                    else -> rawScale.toFloatOrNull()?.coerceIn(0.8f, 1.5f) ?: currentA11y.fontScale
+                }
+                else -> currentA11y.fontScale
+            }
+            val highContrast = if (a.has("highContrast") && !a.isNull("highContrast")) a.optBoolean("highContrast") else currentA11y.highContrast
+            val dyslexia = when {
+                a.has("dyslexiaSpacing") && !a.isNull("dyslexiaSpacing") -> a.optBoolean("dyslexiaSpacing")
+                a.has("dyslexia") && !a.isNull("dyslexia") -> a.optBoolean("dyslexia")
+                else -> currentA11y.dyslexiaSpacing
+            }
+            A11ySettings(fontScale = parsedScale, highContrast = highContrast, dyslexiaSpacing = dyslexia)
+        }
+
+        val rp = obj.optJSONObject("readerPrefs")
+        val readerMode = rp?.optString("mode")?.trim()?.lowercase()?.let {
+            when (it) {
+                "ltr" -> "LTR"
+                "rtl" -> "RTL"
+                "vertical" -> "VERTICAL"
+                else -> null
+            }
+        }
+        val readerFit = rp?.optString("fit")?.trim()?.lowercase()?.let {
+            when (it) {
+                "fit-width", "fit_width" -> "FIT_WIDTH"
+                "fit-page", "fit_page", "fit-height", "fit_height" -> "FIT_PAGE"
+                "original" -> "ORIGINAL"
+                else -> null
+            }
+        }
+        val readerBg = rp?.optString("bg")?.trim()?.lowercase()?.let {
+            when (it) {
+                "black" -> "BLACK"
+                "dark" -> "DARK"
+                "white" -> "WHITE"
+                else -> null
+            }
+        }
+        val tapZones = if (rp != null && rp.has("tapZonesEnabled") && !rp.isNull("tapZonesEnabled")) {
+            rp.optBoolean("tapZonesEnabled")
+        } else {
+            null
+        }
+        val volumeKeys = if (rp != null && rp.has("volumeKeysEnabled") && !rp.isNull("volumeKeysEnabled")) {
+            rp.optBoolean("volumeKeysEnabled")
+        } else {
+            null
+        }
+
+        return ImportedSettings(
+            themeMode = themeMode,
+            amoled = amoled,
+            dynamicColor = dynamicColor,
+            accent = accent,
+            defaultGridView = defaultGridView,
+            selectedGuide = selectedGuide,
+            a11y = a11y,
+            readerMode = readerMode,
+            readerFit = readerFit,
+            readerBg = readerBg,
+            tapZonesEnabled = tapZones,
+            volumeKeysEnabled = volumeKeys,
+        )
+    }
+
+    private fun mergeImportedComicProgress(imported: List<ImportedComicProgress>) {
+        if (imported.isEmpty()) return
+        val existingLibrary = loadLibrary()
+        var libraryChanged = false
+        val updatedLibrary = existingLibrary.map { entry ->
+            val match = imported.firstOrNull { cp ->
+                entry.id == cp.id ||
+                    entry.id == cp.key ||
+                    (!cp.filename.isNullOrBlank() && entry.originalFileName != null && entry.originalFileName.equals(cp.filename, ignoreCase = true)) ||
+                    entry.title.equals(cp.title, ignoreCase = true)
+            } ?: return@map entry
+
+            val nextTotal = maxOf(entry.totalPages, match.totalPages)
+            val candidatePage = if (match.lastOpenedAt > entry.lastOpenedAt && match.currentPage > 0) {
+                match.currentPage
+            } else {
+                maxOf(entry.currentPage, match.currentPage)
+            }
+            val nextPage = if (nextTotal > 0) candidatePage.coerceIn(0, nextTotal - 1) else candidatePage.coerceAtLeast(0)
+            val nextZoom = if (match.savedZoom > 1.0f && (match.lastOpenedAt >= entry.lastOpenedAt || entry.savedZoom <= 1.0f)) {
+                match.savedZoom.coerceIn(1f, 10f)
+            } else {
+                entry.savedZoom
+            }
+            val nextBookmarks = entry.bookmarkedPages + match.bookmarks
+            val nextLastOpened = maxOf(entry.lastOpenedAt, match.lastOpenedAt)
+            if (nextPage != entry.currentPage ||
+                nextTotal != entry.totalPages ||
+                nextZoom != entry.savedZoom ||
+                nextBookmarks != entry.bookmarkedPages ||
+                nextLastOpened != entry.lastOpenedAt
+            ) {
+                libraryChanged = true
+                entry.copy(
+                    currentPage = nextPage,
+                    totalPages = nextTotal,
+                    savedZoom = nextZoom,
+                    bookmarkedPages = nextBookmarks,
+                    lastOpenedAt = nextLastOpened,
+                )
+            } else {
+                entry
+            }
+        }
+        if (libraryChanged) {
+            saveLibrary(updatedLibrary)
+        }
+
+        val syncedByKey = loadSyncedComicProgress().associateBy { it.key }.toMutableMap()
+        imported.forEach { cp ->
+            val prev = syncedByKey[cp.key]
+            syncedByKey[cp.key] = if (prev == null) {
+                cp
+            } else {
+                val nextTotal = maxOf(prev.totalPages, cp.totalPages)
+                val nextPage = if (cp.lastOpenedAt >= prev.lastOpenedAt) cp.currentPage else maxOf(prev.currentPage, cp.currentPage)
+                prev.copy(
+                    filename = cp.filename ?: prev.filename,
+                    title = cp.title.ifBlank { prev.title },
+                    series = cp.series ?: prev.series,
+                    issueNum = cp.issueNum ?: prev.issueNum,
+                    currentPage = if (nextTotal > 0) nextPage.coerceIn(0, nextTotal - 1) else nextPage.coerceAtLeast(0),
+                    totalPages = nextTotal,
+                    savedZoom = if (cp.savedZoom > 1.0f && (cp.lastOpenedAt >= prev.lastOpenedAt || prev.savedZoom <= 1.0f)) cp.savedZoom else prev.savedZoom,
+                    isFavorite = prev.isFavorite || cp.isFavorite,
+                    tags = (prev.tags + cp.tags).distinct(),
+                    bookmarks = prev.bookmarks + cp.bookmarks,
+                    lastOpenedAt = maxOf(prev.lastOpenedAt, cp.lastOpenedAt),
+                )
+            }
+        }
+        saveSyncedComicProgress(syncedByKey.values.toList())
+    }
+
+    private fun applyImportedSettings(s: ImportedSettings) {
+        s.themeMode?.let { saveThemeMode(it) }
+        s.amoled?.let { setAmoledDark(it) }
+        s.dynamicColor?.let { setDynamicColor(it) }
+        s.accent?.let { saveAccent(it) }
+        s.defaultGridView?.let { setGridDefault(it) }
+        s.selectedGuide?.let { saveSelectedGuideId(it) }
+        s.a11y?.let { saveA11y(it) }
+        s.readerMode?.let { saveReaderMode(it) }
+        s.readerFit?.let { saveReaderFit(it) }
+        s.readerBg?.let { saveReaderBg(it) }
+        s.tapZonesEnabled?.let { setTapZonesEnabled(it) }
+        s.volumeKeysEnabled?.let { setVolumeKeysEnabled(it) }
+    }
 
     fun importJson(raw: String): ImportResult? {
         return try {
             val trimmed = raw.trim()
+            if (trimmed.isBlank()) return null
             if (trimmed.startsWith("[")) {
                 val arr = JSONArray(trimmed)
                 val reads = buildSet {
                     for (i in 0 until arr.length()) {
-                        val v = arr.optString(i)
+                        val v = arr.optString(i).trim()
                         if (v.isNotBlank()) add(v)
                     }
                 }
-                return ImportResult(reads, null, null, null)
+                return ImportResult(reads, null, null, null, version = 1)
             }
             val obj = JSONObject(trimmed)
-            val readArr = obj.optJSONArray("readIds") ?: return null
-            val reads = buildSet {
-                for (i in 0 until readArr.length()) {
-                    val v = readArr.optString(i)
-                    if (v.isNotBlank()) add(v)
-                }
+            val version = if (!obj.has("version") || obj.isNull("version")) {
+                1
+            } else {
+                val v = obj.optInt("version", -1)
+                if (v !in 1..2) return null
+                v
             }
+
+            val hasReadIds = obj.has("readIds") && !obj.isNull("readIds")
+            val readArr = obj.optJSONArray("readIds")
+            if (version == 1 && readArr == null) return null
+            if (hasReadIds && readArr == null) return null
+
+            if (version == 2 && !hasReadIds) {
+                val knownV2Keys = listOf(
+                    "bookmarks",
+                    "customSources",
+                    "customLists",
+                    "comicProgress",
+                    "readerHistory",
+                    "favorites",
+                    "tags",
+                    "settings",
+                    "preferences",
+                    "readingDates",
+                )
+                if (knownV2Keys.none { obj.has(it) && !obj.isNull(it) }) return null
+            }
+
+            val reads = if (readArr != null) {
+                buildSet {
+                    for (i in 0 until readArr.length()) {
+                        val v = readArr.optString(i).trim()
+                        if (v.isNotBlank()) add(v)
+                    }
+                }
+            } else {
+                loadReadIds()
+            }
+
             val bmArr = obj.optJSONArray("bookmarks")
             val bms = bmArr?.let { arr ->
                 buildSet {
                     for (i in 0 until arr.length()) {
-                        val v = arr.optString(i)
+                        val v = arr.optString(i).trim()
                         if (v.isNotBlank()) add(v)
                     }
                 }
@@ -1374,7 +1899,7 @@ class ProgressStore(context: Context) {
                         val o = arr.optJSONObject(i) ?: continue
                         val name = o.optString("name").trim()
                         val tmpl = o.optString("urlTemplate").trim()
-                        if (name.isNotBlank() && tmpl.isNotBlank()) {
+                        if (name.isNotBlank() && tmpl.isNotBlank() && !o.optBoolean("builtIn", false)) {
                             add(
                                 ComicSource(
                                     id = o.optString("id").ifBlank { "custom_${System.currentTimeMillis()}_$i" },
@@ -1391,7 +1916,94 @@ class ProgressStore(context: Context) {
             }
             val listsArr = obj.optJSONArray("customLists")
             val lists = listsArr?.let { parseCustomListsJsonArray(it) }
-            ImportResult(reads, bms, custom, lists)
+
+            val progressArr = obj.optJSONArray("comicProgress") ?: obj.optJSONArray("readerHistory")
+            val comicProgress = progressArr?.let { parseComicProgressJsonArray(it) }
+
+            val favArr = obj.optJSONArray("favorites")
+            val favs = favArr?.let { arr ->
+                buildSet {
+                    for (i in 0 until arr.length()) {
+                        val v = arr.optString(i).trim()
+                        if (v.isNotBlank()) add(v)
+                    }
+                }
+            }
+
+            val tagsObj = obj.optJSONObject("tags")
+            val parsedTags = tagsObj?.let { tObj ->
+                buildMap {
+                    val keys = tObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next().trim()
+                        if (k.isBlank()) continue
+                        val arr = tObj.optJSONArray(k) ?: continue
+                        val list = buildList {
+                            for (i in 0 until arr.length()) {
+                                val t = arr.optString(i).trim()
+                                if (t.isNotBlank()) add(t)
+                            }
+                        }.distinct()
+                        if (list.isNotEmpty()) put(k, list)
+                    }
+                }
+            }
+
+            val settingsObj = obj.optJSONObject("settings") ?: obj.optJSONObject("preferences")
+            val parsedSettings = settingsObj?.let { parseImportedSettings(it) }
+
+            val datesArr = obj.optJSONArray("readingDates")
+            val parsedDates = datesArr?.let { arr ->
+                val dateRegex = Regex("""^\d{4}-\d{2}-\d{2}$""")
+                buildSet {
+                    for (i in 0 until arr.length()) {
+                        val d = arr.optString(i).trim()
+                        if (dateRegex.matches(d)) add(d)
+                    }
+                }
+            }
+
+            // Apply v2 fields non-destructively without deleting existing user data.
+            if (comicProgress != null) {
+                mergeImportedComicProgress(comicProgress)
+            }
+            val cpFavs = comicProgress?.filter { it.isFavorite }?.map { it.key }?.toSet().orEmpty()
+            if (favs != null || cpFavs.isNotEmpty()) {
+                saveFavorites(loadFavorites() + favs.orEmpty() + cpFavs)
+            }
+            val cpTags = comicProgress
+                ?.filter { it.tags.isNotEmpty() }
+                ?.associate { it.key to it.tags }
+                .orEmpty()
+            if (parsedTags != null || cpTags.isNotEmpty()) {
+                val mergedTags = loadComicTags().toMutableMap()
+                (parsedTags.orEmpty().entries + cpTags.entries).forEach { (k, v) ->
+                    mergedTags[k] = (mergedTags[k].orEmpty() + v).distinct()
+                }
+                saveComicTags(mergedTags)
+            }
+            if (parsedDates != null && parsedDates.isNotEmpty()) {
+                val mergedDates = (loadReadingDates() + parsedDates).sorted().let { list ->
+                    if (list.size > 400) list.takeLast(400) else list
+                }.toSet()
+                prefs.edit().putStringSet("reading_activity_dates_v1", mergedDates).apply()
+            }
+            if (parsedSettings != null) {
+                applyImportedSettings(parsedSettings)
+            }
+
+            ImportResult(
+                readIds = reads,
+                bookmarks = bms,
+                customSources = custom,
+                customLists = lists,
+                version = version,
+                comicProgress = comicProgress,
+                favorites = favs,
+                tags = parsedTags,
+                settings = parsedSettings,
+                readingDates = parsedDates,
+            )
         } catch (_: Exception) {
             null
         }
