@@ -38,6 +38,12 @@
 - Runtime emulator/device verification was skipped because no `adb` device/emulator is attached.
 
 ## Follow-up Suggestions
-- Fix 3 minor deprecation warnings (`Icons.AutoMirrored.Filled.OpenInNew`, `Icons.AutoMirrored.Filled.Sort`, and `rememberSwipeToDismissBoxState` anchor migration).
 - On-device visual QA at 130% font scale and landscape double-page reader mode.
 - Existing `com.mcusite.roadmap` installs run side-by-side with `com.yashaswahuh.panel`; migrate progress via Settings > Data & Sync JSON export/import.
+
+## Post-Redesign Additions (v0.3.0+)
+- **Reader Page Bookmarks**: Per-comic `bookmarkedPages` persisted in `ProgressStore`; toggle in reader top bar, filter & badge in Jump-to-Page sheet.
+- **Smart Next Comic**: `findNextLibraryComic` picks the next unread issue/volume in the same series on comic completion, falling back to first unread.
+- **Reading Streak**: `computeReadingStreak` + `reading_activity_dates_v1` tracks daily guide/reader activity and shows a compact streak pill on Home.
+- **Releases & Library Polish**: Added "Today" month jump pill in Releases, folder rescan action in Library `+` sheet, and confirmation dialog before deleting custom reading lists.
+- **Deprecation Cleanup**: Migrated `Icons.Filled.OpenInNew`, `Icons.Filled.Sort`, and `rememberSwipeToDismissBoxState` (`snapTo(Settled)`) with zero Kotlin compiler warnings.

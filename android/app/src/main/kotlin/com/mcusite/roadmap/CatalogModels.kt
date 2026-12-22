@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.time.LocalDate
 import java.util.concurrent.ConcurrentHashMap
 
 data class Era(
@@ -137,7 +138,92 @@ data class ComicLibraryEntry(
     val matchedMilestoneId: String? = null,
     val metadataMatched: Boolean = false,
     val savedZoom: Float = 1f,
+    val bookmarkedPages: Set<Int> = emptySet(),
 )
+
+private val SERIES_ISSUE_HASH_RE = Regex("#(\\d+)")
+private val SERIES_ISSUE_KW_RE = Regex("(?i)\\b(?:vol\\.?|volume|issue|book|part|ch\\.?)\\s*(\\d+)")
+private val SERIES_ISSUE_TAIL_RE = Regex("\\s(\\d+)$")
+
+private fun parseSeriesIssueKey(raw: String?): Pair<String, Int>? {
+    if (raw.isNullOrBlank()) return null
+    val cleaned = raw.replace(Regex("\\([^)]*\\)|\\[[^]]*]"), " ")
+        .replace('_', ' ')
+        .trim()
+    val match = SERIES_ISSUE_HASH_RE.find(cleaned)
+        ?: SERIES_ISSUE_KW_RE.find(cleaned)
+        ?: SERIES_ISSUE_TAIL_RE.find(cleaned)
+        ?: return null
+    val num = match.groupValues.getOrNull(1)?.toIntOrNull() ?: return null
+    val series = cleaned.substring(0, match.range.first)
+        .lowercase()
+        .replace(Regex("[^a-z0-9\\s]"), " ")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+    if (series.isBlank()) return null
+    return series to num
+}
+
+private val FANDOM_VOL_ISSUE_RE = Regex("""^(.*?)\s+Vol\.?\s*(\d+)\s+#?(\d+(?:\.\d+)?)\s*$""", RegexOption.IGNORE_CASE)
+private val COLLECTION_TITLE_RE = Regex("""\b(collection|omnibus|compendium|tpb|hc|edition|masterworks|book|anthology|treasury)\b""", RegexOption.IGNORE_CASE)
+
+fun formatComicDisplayTitle(raw: String): String {
+    val trimmed = raw.trim()
+    val m = FANDOM_VOL_ISSUE_RE.matchEntire(trimmed) ?: return trimmed
+    val prefix = m.groupValues[1].trim()
+    val seriesVol = m.groupValues[2]
+    val num = m.groupValues[3]
+    if (prefix.isBlank()) return trimmed
+    return when {
+        COLLECTION_TITLE_RE.containsMatchIn(prefix) -> "$prefix Vol. $num"
+        seriesVol == "1" -> "$prefix #$num"
+        else -> "$prefix (Vol. $seriesVol) #$num"
+    }
+}
+
+fun findNextLibraryComic(
+    current: ComicLibraryEntry,
+    library: List<ComicLibraryEntry>,
+): ComicLibraryEntry? {
+    val unread = library.filter {
+        it.id != current.id && (it.totalPages <= 0 || it.currentPage < it.totalPages - 1)
+    }
+    if (unread.isEmpty()) return null
+    val currentParsed = parseSeriesIssueKey(current.title)
+        ?: parseSeriesIssueKey(current.originalFileName)
+    if (currentParsed != null) {
+        val (seriesKey, issueNum) = currentParsed
+        val sequel = unread.mapNotNull { cand ->
+            val parsed = parseSeriesIssueKey(cand.title)
+                ?: parseSeriesIssueKey(cand.originalFileName)
+                ?: return@mapNotNull null
+            if (parsed.first == seriesKey && parsed.second > issueNum) {
+                parsed.second to cand
+            } else null
+        }.minByOrNull { it.first }?.second
+        if (sequel != null) return sequel
+    }
+    return unread.firstOrNull()
+}
+
+fun computeReadingStreak(
+    dates: Set<String>,
+    today: LocalDate = LocalDate.now(),
+): Int {
+    if (dates.isEmpty()) return 0
+    val parsed = dates.mapNotNull { runCatching { LocalDate.parse(it) }.getOrNull() }.toSet()
+    var cursor = when {
+        today in parsed -> today
+        today.minusDays(1) in parsed -> today.minusDays(1)
+        else -> return 0
+    }
+    var streak = 0
+    while (cursor in parsed) {
+        streak++
+        cursor = cursor.minusDays(1)
+    }
+    return streak
+}
 
 data class CustomListItem(
     val type: String, // "milestone" | "comic"
@@ -228,11 +314,11 @@ fun parseCustomListsJsonArray(arr: JSONArray?): List<CustomReadingList> {
     }
 }
 
-private val COMIC_ARCHIVE_EXT_RE = Regex("\\.(cbz|cbr|zip|pdf)$", RegexOption.IGNORE_CASE)
+private val COMIC_ARCHIVE_EXT_RE = Regex("\\.(cbz|cbr|cbt|cb7|cbs|cba|zip|rar|7z|tar|pdf|epub)$", RegexOption.IGNORE_CASE)
 private val BRACKET_TAG_RE = Regex("\\[[^\\]]*]")
 private val PAREN_TAG_RE = Regex("\\([^)]*\\)")
 private val COMIC_QUERY_NOISE_RE = Regex(
-    "\\b(collection|omnibus|tpb|trade paperback|complete|edition|deluxe|hardcover|hc|vol(?:ume)?|book|digital|getcomics|empire|kileko|minutemen|dcp|webrip|c2c|hd|fixed|repack|scan)\\b",
+    "\\b(?:of\\s+\\d+|g85|collection|omnibus|tpb|trade paperback|complete|edition|deluxe|hardcover|hc|vol(?:ume)?|book|digital|getcomics|empire|kileko|minutemen|dcp|webrip|c2c|hd|fixed|repack|scan)\\b",
     RegexOption.IGNORE_CASE,
 )
 
@@ -987,9 +1073,28 @@ class ProgressStore(context: Context) {
         prefs.edit().putBoolean("reader_tap_zones_enabled", enabled).apply()
     }
 
+    fun isDeleteOriginalAfterConvert(): Boolean = prefs.getBoolean("delete_original_after_convert", false)
+    fun setDeleteOriginalAfterConvert(enabled: Boolean) {
+        prefs.edit().putBoolean("delete_original_after_convert", enabled).apply()
+    }
+
     fun hasAskedNotificationPermission(): Boolean = prefs.getBoolean("asked_notif_perm", false)
     fun setAskedNotificationPermission() {
         prefs.edit().putBoolean("asked_notif_perm", true).apply()
+    }
+
+    fun loadReadingDates(): Set<String> =
+        prefs.getStringSet("reading_activity_dates_v1", null)?.toSet() ?: emptySet()
+
+    fun recordReadingToday(today: LocalDate = LocalDate.now()): Set<String> {
+        val todayStr = today.toString()
+        val existing = loadReadingDates()
+        if (todayStr in existing) return existing
+        val updated = (existing + todayStr).sorted().let { list ->
+            if (list.size > 400) list.takeLast(400) else list
+        }.toSet()
+        prefs.edit().putStringSet("reading_activity_dates_v1", updated).apply()
+        return updated
     }
 
     fun loadSources(): List<ComicSource> {
@@ -1095,6 +1200,14 @@ class ProgressStore(context: Context) {
                                 matchedMilestoneId = o.optString("matchedMilestoneId", "").takeIf { it.isNotBlank() },
                                 metadataMatched = o.optBoolean("metadataMatched", false),
                                 savedZoom = o.optDouble("savedZoom", 1.0).toFloat().coerceIn(1f, 10f),
+                                bookmarkedPages = o.optJSONArray("bookmarkedPages")?.let { bmArr ->
+                                    buildSet {
+                                        for (j in 0 until bmArr.length()) {
+                                            val p = bmArr.optInt(j, -1)
+                                            if (p >= 0) add(p)
+                                        }
+                                    }
+                                } ?: emptySet(),
                             ),
                         )
                     }
@@ -1125,7 +1238,8 @@ class ProgressStore(context: Context) {
                     .put("matchedUrl", e.matchedUrl ?: "")
                     .put("matchedMilestoneId", e.matchedMilestoneId ?: "")
                     .put("metadataMatched", e.metadataMatched)
-                    .put("savedZoom", e.savedZoom.toDouble()),
+                    .put("savedZoom", e.savedZoom.toDouble())
+                    .put("bookmarkedPages", JSONArray().apply { e.bookmarkedPages.sorted().forEach { put(it) } }),
             )
         }
         prefs.edit().putString("comic_library_v1", arr.toString()).apply()
@@ -1159,6 +1273,24 @@ class ProgressStore(context: Context) {
         } catch (_: Exception) {
             emptyList()
         }
+    }
+
+    fun loadDownloadFolder(): LibraryFolder? {
+        val uri = prefs.getString("download_folder_uri", null)?.takeIf { it.isNotBlank() } ?: return null
+        val label = prefs.getString("download_folder_label", null)?.takeIf { it.isNotBlank() } ?: "Custom Folder"
+        return LibraryFolder(uri = uri, label = label)
+    }
+
+    fun saveDownloadFolder(folder: LibraryFolder?) {
+        prefs.edit().apply {
+            if (folder == null || folder.uri.isBlank()) {
+                remove("download_folder_uri")
+                remove("download_folder_label")
+            } else {
+                putString("download_folder_uri", folder.uri)
+                putString("download_folder_label", folder.label)
+            }
+        }.apply()
     }
 
     fun loadSelectedGuideId(): String? = prefs.getString("selected_guide_id", null)?.takeIf { it.isNotBlank() }

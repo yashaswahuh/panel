@@ -18,8 +18,8 @@ android {
     applicationId = "com.yashaswahuh.panel"
     minSdk = 26
     targetSdk = 36
-    versionCode = 3
-    versionName = "0.3.0"
+    versionCode = 4
+    versionName = "0.4.0"
   }
 
   signingConfigs {
@@ -53,6 +53,9 @@ android {
   packaging {
     resources {
       excludes += "/META-INF/{AL2.0,LGPL2.1}"
+      excludes += "/META-INF/DEPENDENCIES"
+      excludes += "/META-INF/LICENSE*"
+      excludes += "/META-INF/NOTICE*"
     }
   }
 }
@@ -82,6 +85,9 @@ dependencies {
   implementation(libs.androidx.compose.material.icons.extended)
   implementation(libs.coil.compose)
   implementation(libs.androidx.palette.ktx)
+  implementation(libs.junrar)
+  implementation(libs.commons.compress)
+  implementation(libs.xz)
   // Tooling
   debugImplementation(libs.androidx.compose.ui.tooling)
   // Instrumented tests

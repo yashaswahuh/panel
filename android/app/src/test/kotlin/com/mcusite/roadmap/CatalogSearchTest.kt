@@ -389,4 +389,247 @@ class CatalogSearchTest {
         assertTrue(scoreComicDbMatch(orig4, genericV4) < 0)
         assertTrue(scoreComicDbMatch(orig4, newAvV3) < 0)
     }
+
+    @Test
+    fun findNextLibraryComicPrefersSequelInSameSeries() {
+        val c1 = ComicLibraryEntry("1", "Spider-Man #1", "f1", "CBZ", currentPage = 20, totalPages = 21)
+        val c2 = ComicLibraryEntry("2", "Spider-Man #2", "f2", "CBZ", currentPage = 20, totalPages = 21)
+        val c3 = ComicLibraryEntry("3", "Spider-Man #3", "f3", "CBZ", currentPage = 0, totalPages = 22)
+        val other = ComicLibraryEntry("4", "Batman #1", "f4", "CBZ", currentPage = 0, totalPages = 22)
+        assertEquals("3", findNextLibraryComic(c1, listOf(other, c1, c2, c3))?.id)
+
+        val v1 = ComicLibraryEntry("v1", "Avengers Vol. 1", "fv1", "CBZ", currentPage = 10, totalPages = 11)
+        val v2 = ComicLibraryEntry("v2", "Avengers Vol. 2", "fv2", "CBZ", currentPage = 0, totalPages = 50)
+        assertEquals("v2", findNextLibraryComic(v1, listOf(other, v1, v2))?.id)
+
+        val solo = ComicLibraryEntry("s1", "Watchmen", "fs1", "CBZ", currentPage = 5, totalPages = 6)
+        assertEquals("4", findNextLibraryComic(solo, listOf(solo, other))?.id)
+    }
+
+    @Test
+    fun computeReadingStreakHandlesConsecutiveGapsAndMalformedDates() {
+        val today = java.time.LocalDate.of(2026, 12, 21)
+        assertEquals(0, computeReadingStreak(emptySet(), today))
+        assertEquals(1, computeReadingStreak(setOf("2026-12-21"), today))
+        assertEquals(1, computeReadingStreak(setOf("2026-12-20"), today))
+        assertEquals(
+            3,
+            computeReadingStreak(setOf("2026-12-21", "2026-12-20", "2026-12-19", "2026-12-17", "bad-date"), today),
+        )
+        assertEquals(0, computeReadingStreak(setOf("2026-12-19", "2026-12-18"), today))
+    }
+
+    @Test
+    fun formatComicDisplayTitleCleansFandomVolIssueFormat() {
+        assertEquals(
+            "Avengers by Jonathan Hickman: The Complete Collection Vol. 3",
+            formatComicDisplayTitle("Avengers by Jonathan Hickman: The Complete Collection Vol 1 3"),
+        )
+        assertEquals(
+            "Avengers #2",
+            formatComicDisplayTitle("Avengers Vol 1 2"),
+        )
+        assertEquals(
+            "Amazing Spider-Man (Vol. 6) #12",
+            formatComicDisplayTitle("Amazing Spider-Man Vol 6 12"),
+        )
+        assertEquals(
+            "Watchmen",
+            formatComicDisplayTitle("Watchmen"),
+        )
+    }
+
+    @Test
+    fun extractGetComicsDirectDownloadUrlPicksDirectDlsAndMatchesVolume() {
+        val singleHtml = """
+            <div class="post-contents">
+              <a class="aio-red" href="https://getcomics.org/dls/pix123:abc==" title="">PIXELDRAIN</a>
+              <a class="aio-blue" href="https://getcomics.org/dls/mega123:abc==" title="Mega Link">Mega Link</a>
+              <a class="aio-red" href="https://getcomics.org/dls/cpx04CzfpdkVpTOynEf+hOtR286qHl+K/U/T8jC3Gig==:C3c6a52==" title="Download Now">Download Now</a>
+              <a class="aio-orange" href="https://getcomics.org/dls/mir123:abc==" title="Mirror Download">Mirror Download</a>
+            </div>
+        """.trimIndent()
+        assertEquals(
+            "https://getcomics.org/dls/cpx04CzfpdkVpTOynEf+hOtR286qHl+K/U/T8jC3Gig==:C3c6a52==",
+            MarvelApi.extractGetComicsDirectDownloadUrl(singleHtml, "Avengers: Time Runs Out Collection (2019)"),
+        )
+
+        val multiVolHtml = """
+            <p>Avengers by Jonathan Hickman – The Complete Collection Vol. 1 (2020) (401 MB) :<br/>
+            <a href="https://getcomics.org/dls/vol1main:aaa==">Main Server</a> |
+            <a href="https://getcomics.org/dls/vol1mega:aaa==">Mega</a></p>
+            <p>Avengers by Jonathan Hickman – The Complete Collection Vol. 3 (2021) (633 MB) :<br/>
+            <a href="https://getcomics.org/dls/vol3main:ccc==">Main Server</a> |
+            <a href="https://getcomics.org/dls/vol3mega:ccc==">Mega</a></p>
+        """.trimIndent()
+        assertEquals(
+            "https://getcomics.org/dls/vol3main:ccc==",
+            MarvelApi.extractGetComicsDirectDownloadUrl(multiVolHtml, "Avengers by Jonathan Hickman: The Complete Collection Vol. 3"),
+        )
+
+        val onlyMirrorsHtml = """
+            <a href="https://getcomics.org/dls/megaOnly:111==">Mega Link</a>
+            <a href="https://getcomics.org/dls/mediafireOnly:222==">Mediafire Link</a>
+        """.trimIndent()
+        assertEquals(null, MarvelApi.extractGetComicsDirectDownloadUrl(onlyMirrorsHtml, "Some Comic"))
+    }
+
+    @Test
+    fun extendedComicExtensionsAndCleanFileNameWork() {
+        assertTrue(isAllowedComicFile("https://example.com/Saga_01.cbs"))
+        assertTrue(isAllowedComicFile("https://example.com/Hellboy.cbt"))
+        assertTrue(isAllowedComicFile("https://example.com/Invincible.cb7"))
+        assertTrue(isAllowedComicFile("https://example.com/Sandman.epub"))
+        assertTrue(isAllowedComicFile("https://example.com/Issue.cba"))
+        assertTrue(isAllowedComicFile("archive.tar"))
+        assertTrue(isAllowedComicFile("archive.7z"))
+        assertTrue(isAllowedComicFile("archive.rar"))
+        assertTrue(isAllowedComicFile("https://example.com/Spider-Man_01.cbz"))
+        assertTrue(isAllowedComicFile("https://example.com/Batman.cbr?token=abc"))
+        assertTrue(isAllowedComicFile("issue.zip"))
+        assertTrue(isAllowedComicFile("graphic_novel.pdf"))
+
+        assertFalse(isAllowedComicFile("https://evil.com/app.apk"))
+        assertFalse(isAllowedComicFile("https://evil.com/setup.exe"))
+        assertFalse(isAllowedComicFile("page.html"))
+
+        assertEquals("Saga 01", cleanComicFileName("Saga_01.cbs"))
+        assertEquals("Hellboy", cleanComicFileName("Hellboy (2019).cbt"))
+        assertEquals("Invincible", cleanComicFileName("Invincible_[Digital].cb7"))
+        assertEquals("Sandman", cleanComicFileName("Sandman.epub"))
+    }
+
+    @Test
+    fun scrapedDirectDownloadUrlDetectionWorks() {
+        assertTrue(DownloadTracker.isScrapedDirectDownloadUrl("https://getcomics.org/dls/cpx04CzfpdkVpTOynEf+hOtR286qHl+K:C3c6a52=="))
+        assertTrue(DownloadTracker.isScrapedDirectDownloadUrl("https://cdn.example.com/comics/Batman_001.cbs"))
+        assertTrue(DownloadTracker.isScrapedDirectDownloadUrl("https://cdn.example.com/comics/Batman_001.cbz"))
+
+        assertFalse(DownloadTracker.isScrapedDirectDownloadUrl("https://getcomics.org/?s=Batman"))
+        assertFalse(DownloadTracker.isScrapedDirectDownloadUrl("https://getcomics.org/dc/batman-1-2024/"))
+        assertFalse(DownloadTracker.isScrapedDirectDownloadUrl("https://evil.com/payload.apk"))
+    }
+
+    @Test
+    fun wikipediaComicFilterAcceptsComicsAndRejectsUnrelatedEntries() {
+        assertTrue(
+            MarvelApi.isComicWikipediaEntry(
+                "Civil War (comics)",
+                "Civil War is a 2006-2007 Marvel Comics crossover storyline.",
+            ),
+        )
+        assertTrue(
+            MarvelApi.isComicWikipediaEntry(
+                "Watchmen",
+                "Watchmen is a comic book limited series by Alan Moore and Dave Gibbons.",
+            ),
+        )
+        assertTrue(
+            MarvelApi.isComicWikipediaEntry(
+                "Chainsaw Man",
+                "Chainsaw Man is a Japanese manga series written and illustrated by Tatsuki Fujimoto.",
+            ),
+        )
+
+        assertFalse(
+            MarvelApi.isComicWikipediaEntry(
+                "American Civil War",
+                "The American Civil War was a civil war in the United States between the Union and the Confederacy.",
+            ),
+        )
+        assertFalse(
+            MarvelApi.isComicWikipediaEntry(
+                "Batman, Turkey",
+                "Batman is a city in the Southeastern Anatolia Region of Turkey.",
+            ),
+        )
+        assertFalse(
+            MarvelApi.isComicWikipediaEntry(
+                "Adobe Flash",
+                "Adobe Flash is a deprecated multimedia software platform used for production of animations.",
+            ),
+        )
+    }
+
+    @Test
+    fun convertFileToCbzConvertsZipAndSkipsNonImageEntries() {
+        val srcZip = File.createTempFile("test_src_", ".zip")
+        val outCbz = File.createTempFile("test_out_", ".cbz")
+        try {
+            val img1 = byteArrayOf(1, 2, 3, 4)
+            val img2 = byteArrayOf(5, 6, 7, 8)
+            ZipOutputStream(FileOutputStream(srcZip)).use { zos ->
+                zos.putNextEntry(ZipEntry("ComicInfo.xml"))
+                zos.write("<ComicInfo/>".toByteArray())
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("002.png"))
+                zos.write(img2)
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("001.jpg"))
+                zos.write(img1)
+                zos.closeEntry()
+            }
+
+            val pageCount = convertFileToCbz(srcZip, outCbz).getOrThrow()
+            assertEquals(2, pageCount)
+
+            SeekableZipReader.open(outCbz).getOrThrow().use { reader ->
+                assertEquals(listOf("001.jpg", "002.png"), reader.entryNames)
+                assertArrayEquals(img1, reader.readEntryBytes("001.jpg"))
+                assertArrayEquals(img2, reader.readEntryBytes("002.png"))
+            }
+        } finally {
+            srcZip.delete()
+            outCbz.delete()
+        }
+    }
+
+    @Test
+    fun comicMetadataMatcherPrefersExactIssueOverSequelAndOverview() {
+        val orig = "Deadpool Kills the Marvel Universe 01 of 04 2012 Digital G85-Empire"
+        val exactIssue = LookupItem(
+            title = "Deadpool Kills the Marvel Universe Vol 1 1",
+            thumb = "https://img/d1.jpg",
+            extract = "August 2012",
+            url = "https://marvel.fandom.com/wiki/Deadpool_Kills_the_Marvel_Universe_Vol_1_1",
+            sourceName = "Marvel DB",
+        )
+        val sequelIssue = LookupItem(
+            title = "Deadpool Kills the Marvel Universe Again Vol 1 1",
+            thumb = "https://img/d_again.jpg",
+            extract = "July 2017",
+            url = "https://marvel.fandom.com/wiki/Deadpool_Kills_the_Marvel_Universe_Again_Vol_1_1",
+            sourceName = "Marvel DB",
+        )
+        val overviewPage = LookupItem(
+            title = "Deadpool Kills the Marvel Universe Vol 1",
+            thumb = "https://img/overview.jpg",
+            extract = "Series overview",
+            url = "https://marvel.fandom.com/wiki/Deadpool_Kills_the_Marvel_Universe_Vol_1",
+            sourceName = "Marvel DB",
+        )
+
+        val exactScore = scoreComicDbMatch(orig, exactIssue)
+        val sequelScore = scoreComicDbMatch(orig, sequelIssue)
+        val overviewScore = scoreComicDbMatch(orig, overviewPage)
+        assertTrue("Expected exactScore ($exactScore) > sequelScore ($sequelScore)", exactScore > sequelScore)
+        assertTrue("Expected exactScore ($exactScore) > overviewScore ($overviewScore)", exactScore > overviewScore)
+    }
+
+    @Test
+    fun coverFingerprintAndConversionHelpersWork() {
+        val p1 = IntArray(256) { i -> (i shl 16) or ((255 - i) shl 8) or 128 }
+        val p2 = IntArray(256) { i -> ((255 - i) shl 16) or (i shl 8) or 10 }
+        val fp1 = computeCoverFingerprint(p1)
+        val fp2 = computeCoverFingerprint(p2)
+        assertEquals(1.0f, coverSimilarity(fp1, fp1), 0.001f)
+        assertTrue(coverSimilarity(fp1, fp2) < 0.9f)
+
+        assertTrue(isNeedsConversionFormat("CBR"))
+        assertTrue(isNeedsConversionFormat("cb7"))
+        assertFalse(isNeedsConversionFormat("CBZ"))
+        assertFalse(isNeedsConversionFormat("PDF"))
+    }
 }

@@ -15,6 +15,9 @@ nav3Core = "1.0.1"
 lifecycleViewmodelNav3 = "2.10.0"
 coil = "2.7.0"
 palette = "1.0.0"
+junrar = "7.5.5"
+commonsCompress = "1.27.1"
+xz = "1.10"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidxCore" }
@@ -41,6 +44,9 @@ androidx-navigation3-runtime = { module = "androidx.navigation3:navigation3-runt
 androidx-navigation3-ui = { module = "androidx.navigation3:navigation3-ui", version.ref = "nav3Core" }
 androidx-lifecycle-viewmodel-navigation3 = { module = "androidx.lifecycle:lifecycle-viewmodel-navigation3", version.ref = "lifecycleViewmodelNav3" }
 androidx-palette-ktx = { module = "androidx.palette:palette-ktx", version.ref = "palette" }
+junrar = { module = "com.github.junrar:junrar", version.ref = "junrar" }
+commons-compress = { module = "org.apache.commons:commons-compress", version.ref = "commonsCompress" }
+xz = { module = "org.tukaani:xz", version.ref = "xz" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "androidGradlePlugin" }

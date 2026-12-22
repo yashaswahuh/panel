@@ -33,13 +33,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -119,8 +119,10 @@ fun ReleasesScreen(
     val haptic = LocalHapticFeedback.current
     val reduceMotion = PanelMotion.rememberReduceMotion()
     val cal = remember { Calendar.getInstance() }
-    var year by remember { mutableIntStateOf(cal.get(Calendar.YEAR)) }
-    var monthIndex by remember { mutableIntStateOf(cal.get(Calendar.MONTH)) }
+    val currentYear = remember { cal.get(Calendar.YEAR) }
+    val currentMonth = remember { cal.get(Calendar.MONTH) }
+    var year by remember { mutableIntStateOf(currentYear) }
+    var monthIndex by remember { mutableIntStateOf(currentMonth) }
 
     var formatFilter by remember { mutableStateOf("all") } // all | single | collection
     var selectedPublishers by remember {
@@ -222,13 +224,38 @@ fun ReleasesScreen(
                             color = MaterialTheme.colorScheme.onBackground,
                             maxLines = 1,
                         )
-                        Text(
-                            text = "Pull list: ${filtered.size} titles",
-                            fontFamily = MonoFontFamily,
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "Pull list: ${filtered.size} titles",
+                                fontFamily = MonoFontFamily,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                            if (year != currentYear || monthIndex != currentMonth) {
+                                Surface(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        year = currentYear
+                                        monthIndex = currentMonth
+                                    },
+                                    shape = PanelShapes.chip,
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                ) {
+                                    Text(
+                                        text = "Today",
+                                        fontFamily = MonoFontFamily,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     IconButton(
@@ -585,7 +612,7 @@ fun ReleasesScreen(
                     if (dlSource != null) {
                         if (dlSource.id == "getcomics" || dlSource.id == "comics_codes") {
                             scope.launch {
-                                onFeedback("Finding ${dlSource.name} page…")
+                                onFeedback(if (dlSource.id == "getcomics") "Finding GetComics direct download…" else "Finding ${dlSource.name} page…")
                                 val resolved = MarvelApi.resolveSourcePageUrl(dlSource, rel.title, null)
                                 openOrDownloadSourceUrl(context, dlSource, rel.title, resolved, onFeedback)
                             }
@@ -989,7 +1016,7 @@ fun LookupScreen(
                                         )
                                     }
                                     Icon(
-                                        imageVector = if (isWikiDb) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.Filled.OpenInNew,
+                                        imageVector = if (isWikiDb) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.AutoMirrored.Filled.OpenInNew,
                                         contentDescription = if (isWikiDb) "Open details" else "Open in browser",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(20.dp),

@@ -15,6 +15,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,8 +34,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,13 +55,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mcusite.roadmap.COMIC_PUBLISHERS
 import com.mcusite.roadmap.R
 import com.mcusite.roadmap.UserProfile
+import com.mcusite.roadmap.formatFolderLabel
 import com.mcusite.roadmap.ui.theme.PanelColors
 import com.mcusite.roadmap.ui.theme.PanelMotion
 import com.mcusite.roadmap.ui.theme.PanelShapes
@@ -64,8 +73,9 @@ import com.mcusite.roadmap.ui.theme.PanelSpacing
 
 /**
  * Skippable 3-screen first-run onboarding:
- * 1) What Panel is, 2) Pick favorite publishers, 3) Add a comics folder.
+ * 1) What Panel is + theme/accent, 2) Pick favorite publishers, 3) Add a comics folder.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OnboardingScreen(
     initialProfile: UserProfile,
@@ -79,12 +89,13 @@ fun OnboardingScreen(
     val reduceMotion = PanelMotion.rememberReduceMotion()
     var step by remember { mutableIntStateOf(0) }
     var draftPublishers by remember { mutableStateOf(initialProfile.favoritePublishers) }
-    var folderAdded by remember { mutableStateOf(false) }
+    var addedFolders by remember { mutableStateOf<List<String>>(emptyList()) }
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
             onAddFolder(uri)
-            folderAdded = true
+            val lbl = formatFolderLabel(uri)
+            if (lbl !in addedFolders) addedFolders = addedFolders + lbl
         }
     }
 
@@ -153,20 +164,20 @@ fun OnboardingScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
-                        .padding(vertical = PanelSpacing.xl),
+                        .padding(vertical = PanelSpacing.lg),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(PanelSpacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(PanelSpacing.md),
                 ) {
                     when (currentStep) {
                         0 -> {
-                            Spacer(Modifier.height(PanelSpacing.xl))
+                            Spacer(Modifier.height(PanelSpacing.sm))
                             Image(
                                 painter = painterResource(R.drawable.ic_launcher_art),
                                 contentDescription = "Panel app icon",
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
-                                    .size(84.dp)
-                                    .clip(RoundedCornerShape(20.dp)),
+                                    .size(76.dp)
+                                    .clip(RoundedCornerShape(18.dp)),
                             )
                             Text(
                                 text = "Welcome to Panel",
@@ -174,11 +185,63 @@ fun OnboardingScreen(
                                 textAlign = TextAlign.Center,
                             )
                             Text(
-                                text = "Track classic reading orders, check monthly releases, and read your local CBZ, ZIP, and PDF comics in one calm place.",
-                                style = MaterialTheme.typography.bodyLarge,
+                                text = "Track reading orders, discover releases, download comics in-app, and read CBZ, CBS, CBT, ZIP, PDF, and EPUB.",
+                                style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
                             )
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(PanelSpacing.sm),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                OnboardingFeatureCard(
+                                    icon = Icons.AutoMirrored.Filled.MenuBook,
+                                    title = "Reading Guides & Releases",
+                                    subtitle = "Curated Marvel, DC, Image, and Dark Horse runs plus monthly issues.",
+                                )
+                                OnboardingFeatureCard(
+                                    icon = Icons.Filled.Download,
+                                    title = "In-App Downloads & Converter",
+                                    subtitle = "Download comics directly and convert CBR, CB7, or PDF to CBZ.",
+                                )
+                                OnboardingFeatureCard(
+                                    icon = Icons.Filled.AutoStories,
+                                    title = "Fast Native Reader",
+                                    subtitle = "LTR, RTL, double-page, vertical scroll, zoom memory, and edge taps.",
+                                )
+                            }
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(PanelSpacing.sm),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Theme & Accent", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                ExpressiveConnectedButtonGroup(
+                                    items = listOf("system", "light", "dark"),
+                                    selectedItem = themeMode,
+                                    onSelect = onSelectThemeMode,
+                                    label = { it.replaceFirstChar { c -> c.uppercase() } },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(PanelSpacing.sm),
+                                    verticalArrangement = Arrangement.spacedBy(PanelSpacing.sm),
+                                ) {
+                                    listOf(
+                                        Triple("crimson", "Crimson", PanelColors.DarkAccent),
+                                        Triple("gold", "Gold", PanelColors.DarkWarning),
+                                        Triple("cosmic", "Cosmic", Color(0xFF4C9BFF)),
+                                        Triple("emerald", "Emerald", PanelColors.DarkSuccess),
+                                        Triple("violet", "Violet", Color(0xFF9F77F5)),
+                                    ).forEach { (key, label, dot) ->
+                                        PanelChip(
+                                            label = label,
+                                            selected = accent == key,
+                                            leadingDotColor = dot,
+                                            onClick = { onSelectAccent(key) },
+                                        )
+                                    }
+                                }
+                            }
                         }
 
                         1 -> {
@@ -188,7 +251,7 @@ fun OnboardingScreen(
                                 textAlign = TextAlign.Center,
                             )
                             Text(
-                                text = "We'll prioritize their releases and iconic runs on Home and Search.",
+                                text = "Selected ${draftPublishers.size} — prioritized on Home, Releases, and Search.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
@@ -246,7 +309,8 @@ fun OnboardingScreen(
                         }
 
                         else -> {
-                            Spacer(Modifier.height(PanelSpacing.xl))
+                            val folderAdded = addedFolders.isNotEmpty()
+                            Spacer(Modifier.height(PanelSpacing.lg))
                             Box(
                                 modifier = Modifier
                                     .size(72.dp)
@@ -262,16 +326,39 @@ fun OnboardingScreen(
                                 )
                             }
                             Text(
-                                text = if (folderAdded) "Folder linked" else "Add a comics folder",
+                                text = if (folderAdded) "${addedFolders.size} folder(s) linked" else "Add a comics folder",
                                 style = MaterialTheme.typography.headlineLarge,
                                 textAlign = TextAlign.Center,
                             )
                             Text(
-                                text = "Point Panel at a folder of .cbz, .zip, or .pdf comics. Files stay where they are — nothing is copied.",
+                                text = "Point Panel at a folder of .cbz, .cbr, .cbs, .cbt, .cb7, .zip, .pdf, or .epub comics. Incompatible archives can be converted to CBZ right in your library.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
                             )
+                            if (folderAdded) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(PanelSpacing.xs),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    addedFolders.forEach { label ->
+                                        Surface(
+                                            shape = PanelShapes.card,
+                                            color = MaterialTheme.colorScheme.surface,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = PanelSpacing.md, vertical = PanelSpacing.sm),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(PanelSpacing.sm),
+                                            ) {
+                                                Icon(Icons.Filled.FolderOpen, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                                Text(label, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             PanelSecondaryButton(
                                 text = if (folderAdded) "Add another folder" else "Choose folder",
                                 icon = Icons.Filled.CreateNewFolder,
@@ -286,12 +373,45 @@ fun OnboardingScreen(
         PanelPrimaryButton(
             text = when (step) {
                 0 -> "Get Started"
-                2 -> if (folderAdded) "Enter Panel" else "Skip for now"
+                2 -> if (addedFolders.isNotEmpty()) "Enter Panel" else "Skip for now"
                 else -> "Continue"
             },
             icon = Icons.AutoMirrored.Filled.ArrowForward,
             onClick = { if (step < 2) step++ else onFinish(completedProfile) },
             modifier = Modifier.fillMaxWidth(),
         )
+    }
+}
+
+@Composable
+private fun OnboardingFeatureCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+) {
+    Surface(
+        shape = PanelShapes.card,
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(PanelSpacing.md),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(PanelSpacing.md),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
     }
 }

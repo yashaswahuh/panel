@@ -47,6 +47,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Close
@@ -54,7 +55,6 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.NewReleases
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.AutoStories
@@ -65,6 +65,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -181,7 +182,7 @@ class MainActivity : ComponentActivity() {
                     OkHttpClient.Builder()
                         .addInterceptor { chain ->
                             val req = chain.request().newBuilder()
-                                .header("User-Agent", "PanelComicApp/0.3 (Android)")
+                                .header("User-Agent", "PanelComicApp/0.4 (Android)")
                                 .build()
                             chain.proceed(req)
                         }
@@ -240,7 +241,7 @@ class MainActivity : ComponentActivity() {
                             store.saveAccent(next)
                         },
                         onAddFolder = { uri ->
-                            persistTreePermission(this@MainActivity, uri)
+                            persistReadWriteTreePermission(this@MainActivity, uri)
                             val uriStr = uri.toString()
                             val label = formatFolderLabel(uri)
                             val updated = comicsFolders.filterNot { it.uri == uriStr } + LibraryFolder(uriStr, label)
@@ -311,9 +312,21 @@ internal fun openUrl(context: Context, url: String) {
 
 internal fun urlEnc(s: String): String = URLEncoder.encode(s, "UTF-8")
 
-internal fun downloadComicFile(context: Context, url: String, title: String): Boolean {
-    if (!isAllowedComicFile(url)) return false
-    val res = DownloadTracker.enqueue(context, url, title)
+internal fun downloadComicFile(
+    context: Context,
+    url: String,
+    title: String,
+    allowExtensionless: Boolean = false,
+): Boolean {
+    if (isBlockedExtension(url) || (!allowExtensionless && !isAllowedComicFile(url))) return false
+    val customFolderUri = ProgressStore(context).loadDownloadFolder()?.uri
+    val res = DownloadTracker.enqueue(
+        context = context,
+        url = url,
+        title = title,
+        allowExtensionless = allowExtensionless,
+        customFolderUri = customFolderUri,
+    )
     return res.isSuccess
 }
 
@@ -324,13 +337,20 @@ internal fun openOrDownloadSourceUrl(
     resolvedUrl: String,
     onFeedback: (String) -> Unit,
 ) {
-    if (source.isDirectDownload) {
-        if (!isAllowedComicFile(resolvedUrl)) {
+    if (source.isDirectDownload || DownloadTracker.isScrapedDirectDownloadUrl(resolvedUrl)) {
+        if (isBlockedExtension(resolvedUrl)) {
             onFeedback(UNSUPPORTED_FILE_MESSAGE)
             return
         }
-        val queued = downloadComicFile(context, resolvedUrl, query)
-        onFeedback(if (queued) "Downloading from ${source.name}…" else "Could not start download")
+        val allowExtensionless = MarvelApi.isGetComicsDirectDownloadUrl(resolvedUrl)
+        val queued = downloadComicFile(context, resolvedUrl, query, allowExtensionless = allowExtensionless)
+        if (queued) {
+            onFeedback("Downloading from ${source.name}…")
+        } else if (!source.isDirectDownload) {
+            openUrl(context, resolvedUrl)
+        } else {
+            onFeedback("Could not start download")
+        }
     } else {
         openUrl(context, resolvedUrl)
     }
@@ -433,6 +453,8 @@ private fun Earth616App(
         }
     }
 
+    var readingDates by remember { mutableStateOf(store.loadReadingDates()) }
+    val readingStreak = remember(readingDates) { computeReadingStreak(readingDates) }
     var activeTab by remember { mutableStateOf(AppTab.Home) }
     var showSettings by remember { mutableStateOf(false) }
     var topBarVisible by remember { mutableStateOf(true) }
@@ -442,6 +464,9 @@ private fun Earth616App(
     var dbSources by remember { mutableStateOf(store.loadDbSources()) }
     var library by remember { mutableStateOf(store.loadLibrary()) }
     var comicsFolders by remember { mutableStateOf(store.loadComicsFolders()) }
+    var downloadFolder by remember { mutableStateOf(store.loadDownloadFolder()) }
+    var deleteOriginalAfterConvert by remember { mutableStateOf(store.isDeleteOriginalAfterConvert()) }
+    var convertingLabel by remember { mutableStateOf<String?>(null) }
     var scanningFolder by remember { mutableStateOf(false) }
     var recognizingMetadata by remember { mutableStateOf(false) }
     var customLists by remember { mutableStateOf(store.loadCustomLists()) }
@@ -525,7 +550,10 @@ private fun Earth616App(
                     matchedUrl = if (volMismatch || lowCoverage) null else entry.matchedUrl,
                     metadataMatched = false,
                 )
-            } else entry
+            } else {
+                val formatted = formatComicDisplayTitle(entry.title)
+                if (formatted != entry.title) entry.copy(title = formatted) else entry
+            }
         }
         if (sanitized != targets) {
             val byId = sanitized.associateBy { it.id }
@@ -539,7 +567,7 @@ private fun Earth616App(
             recognizingMetadata = true
             try {
                 for (item in pending) {
-                    val enriched = runCatching { recognizeComicMetadata(item, catalog) }.getOrNull() ?: continue
+                    val enriched = runCatching { recognizeComicMetadata(item, catalog, context) }.getOrNull() ?: continue
                     val updatedList = library.map { existing ->
                         if (existing.id == enriched.id) {
                             enriched.copy(
@@ -547,6 +575,7 @@ private fun Earth616App(
                                 totalPages = maxOf(existing.totalPages, enriched.totalPages),
                                 lastOpenedAt = existing.lastOpenedAt,
                                 savedZoom = existing.savedZoom,
+                                bookmarkedPages = existing.bookmarkedPages,
                             )
                         } else existing
                     }
@@ -582,7 +611,7 @@ private fun Earth616App(
     }
 
     fun addComicsFolder(uri: Uri) {
-        persistTreePermission(context, uri)
+        persistReadWriteTreePermission(context, uri)
         val uriStr = uri.toString()
         val label = formatFolderLabel(uri)
         val updatedFolders = comicsFolders.filterNot { it.uri == uriStr } + LibraryFolder(uriStr, label)
@@ -621,6 +650,43 @@ private fun Earth616App(
                 if (!merged.metadataMatched) enrichEntriesMetadata(listOf(merged))
             } else {
                 snackbar.showSnackbar(res.exceptionOrNull()?.message ?: "Could not open file")
+            }
+        }
+    }
+
+    fun convertLibraryEntry(entry: ComicLibraryEntry) {
+        scope.launch {
+            convertingLabel = entry.title
+            try {
+                val res = convertComicToCbz(
+                    context = context,
+                    sourcePathOrUri = entry.filePath,
+                    outputFolderUri = downloadFolder?.uri,
+                    deleteOriginal = deleteOriginalAfterConvert,
+                    sourceFolderUri = entry.folderUri,
+                )
+                val converted = res.getOrNull()
+                if (converted != null) {
+                    if (deleteOriginalAfterConvert) {
+                        val cleaned = library.filterNot { it.id == entry.id }
+                        library = cleaned
+                        store.saveLibrary(cleaned)
+                    }
+                    issueDetailTarget = null
+                    if (comicsFolders.isNotEmpty()) {
+                        refreshAllFolders(comicsFolders, showFeedback = false)
+                    }
+                    val openUri = if (converted.uri.startsWith("content://")) {
+                        Uri.parse(converted.uri)
+                    } else {
+                        Uri.fromFile(File(converted.uri))
+                    }
+                    openUriInReader(openUri)
+                } else {
+                    snackbar.showSnackbar(res.exceptionOrNull()?.message ?: "Conversion failed")
+                }
+            } finally {
+                convertingLabel = null
             }
         }
     }
@@ -830,6 +896,8 @@ private fun Earth616App(
                         sources = sources,
                         dbSources = dbSources,
                         folders = comicsFolders,
+                        downloadFolder = downloadFolder,
+                        deleteOriginalAfterConvert = deleteOriginalAfterConvert,
                         onUpdateProfile = onUpdateProfile,
                         onReplayOnboarding = {
                             showSettings = false
@@ -838,6 +906,52 @@ private fun Earth616App(
                         onAddFolder = { uri -> addComicsFolder(uri) },
                         onRemoveFolder = { uriStr -> removeComicsFolder(uriStr) },
                         onRescanFolders = { refreshAllFolders(comicsFolders, showFeedback = true) },
+                        onSetDownloadFolder = { uri ->
+                            persistReadWriteTreePermission(context, uri)
+                            val updated = LibraryFolder(uri.toString(), formatFolderLabel(uri))
+                            downloadFolder = updated
+                            store.saveDownloadFolder(updated)
+                            scope.launch { snackbar.showSnackbar("Downloads will save to ${updated.label}") }
+                        },
+                        onClearDownloadFolder = {
+                            downloadFolder = null
+                            store.saveDownloadFolder(null)
+                            scope.launch { snackbar.showSnackbar("Download folder reset to Downloads/PanelComics") }
+                        },
+                        onConvertComicToCbz = { uri ->
+                            scope.launch {
+                                convertingLabel = queryDisplayName(context, uri)
+                                try {
+                                    val res = convertComicToCbz(
+                                        context,
+                                        uri.toString(),
+                                        downloadFolder?.uri,
+                                        deleteOriginal = deleteOriginalAfterConvert,
+                                    )
+                                    val converted = res.getOrNull()
+                                    if (converted != null) {
+                                        showSettings = false
+                                        if (comicsFolders.isNotEmpty()) {
+                                            refreshAllFolders(comicsFolders, showFeedback = false)
+                                        }
+                                        val openUri = if (converted.uri.startsWith("content://")) {
+                                            Uri.parse(converted.uri)
+                                        } else {
+                                            Uri.fromFile(File(converted.uri))
+                                        }
+                                        openUriInReader(openUri)
+                                    } else {
+                                        snackbar.showSnackbar(res.exceptionOrNull()?.message ?: "Conversion failed")
+                                    }
+                                } finally {
+                                    convertingLabel = null
+                                }
+                            }
+                        },
+                        onToggleDeleteOriginalAfterConvert = { enabled ->
+                            deleteOriginalAfterConvert = enabled
+                            store.setDeleteOriginalAfterConvert(enabled)
+                        },
                         onSelectThemeMode = onSelectThemeMode,
                         onToggleAmoledDark = onToggleAmoledDark,
                         onToggleDynamicColor = onToggleDynamicColor,
@@ -927,6 +1041,7 @@ private fun Earth616App(
                                         publisherId = rel.publisherId,
                                     )
                                 },
+                                readingStreak = readingStreak,
                             )
 
                             AppTab.Roadmap -> RoadmapScreen(
@@ -962,9 +1077,11 @@ private fun Earth616App(
                                 },
                                 onOpenDetail = { detailTarget = it },
                                 onQuickToggleRead = { m ->
-                                    val next = if (readIds.contains(m.id)) readIds - m.id else readIds + m.id
+                                    val wasDone = readIds.contains(m.id)
+                                    val next = if (wasDone) readIds - m.id else readIds + m.id
                                     readIds = next
                                     store.saveReadIds(next)
+                                    if (!wasDone) readingDates = store.recordReadingToday()
                                 },
                                 onQuickToggleSave = { m ->
                                     val next = if (savedIds.contains(m.id)) savedIds - m.id else savedIds + m.id
@@ -1016,6 +1133,7 @@ private fun Earth616App(
                                 onImportAndOpen = { uri -> openUriInReader(uri) },
                                 onOpenEntryDetails = { entry -> openLocalComicDetails(entry) },
                                 onReadNow = { entry -> openReaderEntry = entry },
+                                onConvertEntry = { entry -> convertLibraryEntry(entry) },
                                 onRemoveEntry = { entry ->
                                     val nextList = library.filterNot { it.id == entry.id }
                                     library = nextList
@@ -1097,9 +1215,7 @@ private fun Earth616App(
     }
 
     openReaderEntry?.let { activeEntry ->
-        val nextLibraryComic = library.firstOrNull {
-            it.id != activeEntry.id && (it.totalPages <= 0 || it.currentPage < it.totalPages - 1)
-        }
+        val nextLibraryComic = findNextLibraryComic(activeEntry, library)
         val initMode = runCatching { ReaderMode.valueOf(defaultReaderMode) }.getOrDefault(ReaderMode.LTR)
         val initFit = runCatching { ReaderFit.valueOf(defaultReaderFit) }.getOrDefault(ReaderFit.FIT_WIDTH)
         val initBg = runCatching { ReaderBg.valueOf(defaultReaderBg) }.getOrDefault(ReaderBg.BLACK)
@@ -1131,6 +1247,7 @@ private fun Earth616App(
                 store.saveReaderBg(b.name)
             },
             onProgressUpdate = { page, total ->
+                val pageMoved = page != activeEntry.currentPage
                 val updated = activeEntry.copy(
                     currentPage = page,
                     totalPages = total,
@@ -1140,10 +1257,23 @@ private fun Earth616App(
                 val nextList = listOf(updated) + library.filterNot { it.id == updated.id }
                 library = nextList
                 store.saveLibrary(nextList)
+                if (pageMoved) readingDates = store.recordReadingToday()
             },
             onZoomPersist = { zoom ->
                 val updated = activeEntry.copy(savedZoom = zoom)
                 val nextList = library.map { if (it.id == updated.id) it.copy(savedZoom = zoom) else it }
+                library = nextList
+                store.saveLibrary(nextList)
+            },
+            onTogglePageBookmark = { page ->
+                val nextSet = if (page in activeEntry.bookmarkedPages) {
+                    activeEntry.bookmarkedPages - page
+                } else {
+                    activeEntry.bookmarkedPages + page
+                }
+                val updated = activeEntry.copy(bookmarkedPages = nextSet)
+                openReaderEntry = updated
+                val nextList = library.map { if (it.id == updated.id) it.copy(bookmarkedPages = nextSet) else it }
                 library = nextList
                 store.saveLibrary(nextList)
             },
@@ -1155,6 +1285,7 @@ private fun Earth616App(
                     store.saveLibrary(nextList)
                 }
             },
+            onConvertedUri = { uri -> openUriInReader(uri) },
             onClose = { openReaderEntry = null },
         )
     }
@@ -1205,6 +1336,28 @@ private fun Earth616App(
                         scope.launch { snackbar.showSnackbar("Matching against Marvel DB…") }
                         enrichEntriesMetadata(listOf(localEntry.copy(metadataMatched = false)), forceRematch = true)
                     },
+                    onSelectManualMatch = { localEntry, item ->
+                        val updated = localEntry.copy(
+                            title = formatComicDisplayTitle(item.title),
+                            coverUrl = item.thumb ?: localEntry.coverUrl,
+                            matchedWikiTitle = item.title,
+                            matchedUrl = item.url,
+                            metadataMatched = true,
+                        )
+                        val nextList = library.map { if (it.id == updated.id) updated else it }
+                        library = nextList
+                        store.saveLibrary(nextList)
+                        issueDetailTarget = IssueTarget(
+                            titleOrUrl = updated.matchedWikiTitle ?: updated.title,
+                            thumbHint = updated.coverUrl,
+                            fallbackUrl = updated.matchedUrl,
+                            parentMilestone = null,
+                            publisherId = item.publisherId.takeIf { it.isNotBlank() },
+                            localEntry = updated,
+                        )
+                        scope.launch { snackbar.showSnackbar("Matched: ${updated.title}") }
+                    },
+                    onConvertLocalComic = { localEntry -> convertLibraryEntry(localEntry) },
                     isMarkedRead = relKey in readIds,
                     onToggleMarkRead = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1229,9 +1382,11 @@ private fun Earth616App(
                     sources = sources,
                     dbSources = dbSources,
                     onToggleRead = {
-                        val next = if (readIds.contains(currentMilestone.id)) readIds - currentMilestone.id else readIds + currentMilestone.id
+                        val wasDone = readIds.contains(currentMilestone.id)
+                        val next = if (wasDone) readIds - currentMilestone.id else readIds + currentMilestone.id
                         readIds = next
                         store.saveReadIds(next)
+                        if (!wasDone) readingDates = store.recordReadingToday()
                     },
                     onToggleSave = {
                         val next = if (savedIds.contains(currentMilestone.id)) savedIds - currentMilestone.id else savedIds + currentMilestone.id
@@ -1280,10 +1435,28 @@ private fun Earth616App(
                     .padding(bottom = PanelSpacing.xl),
                 verticalArrangement = Arrangement.spacedBy(PanelSpacing.md),
             ) {
-                Text("Downloads", style = MaterialTheme.typography.titleLarge)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column {
+                        Text("Downloads", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            "Saving to: ${downloadFolder?.label ?: "Downloads/PanelComics"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (downloads.any { it.status == DownloadItemStatus.Completed }) {
+                        TextButton(onClick = { DownloadTracker.clearCompleted() }) {
+                            Text("Clear done")
+                        }
+                    }
+                }
                 if (downloads.isEmpty()) {
                     Text(
-                        "No downloads in queue. Only .cbz, .cbr, .zip, and .pdf files are accepted.",
+                        "No downloads yet. Direct comic links download in-app (.cbz, .cbr, .cbs, .cbt, .cb7, .zip, .pdf, .epub).",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1321,7 +1494,7 @@ private fun Earth616App(
                                                     openUriInReader(Uri.parse(it))
                                                 }
                                             }) {
-                                                Icon(Icons.Filled.OpenInNew, contentDescription = "Open comic")
+                                                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open comic")
                                             }
                                         }
                                         else -> {}
@@ -1347,6 +1520,27 @@ private fun Earth616App(
                 }
             }
         }
+    }
+
+    convertingLabel?.let { activeTitle ->
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Converting to CBZ", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(PanelSpacing.md),
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
+                    Text(
+                        "Converting $activeTitle…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            },
+            confirmButton = {},
+        )
     }
 
     if (showNotifRationale) {
@@ -1512,11 +1706,11 @@ private fun ExpressiveTopHeader(
         }
 
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (activeDownloadCount > 0) {
-                IconButton(
-                    onClick = onOpenDownloads,
-                    modifier = Modifier.size(PanelSpacing.touchTarget),
-                ) {
+            IconButton(
+                onClick = onOpenDownloads,
+                modifier = Modifier.size(PanelSpacing.touchTarget),
+            ) {
+                if (activeDownloadCount > 0) {
                     BadgedBox(
                         badge = {
                             Badge(containerColor = MaterialTheme.colorScheme.primary) {
@@ -1526,10 +1720,16 @@ private fun ExpressiveTopHeader(
                     ) {
                         Icon(
                             Icons.Filled.Download,
-                            contentDescription = "Active downloads",
+                            contentDescription = "Downloads",
                             tint = MaterialTheme.colorScheme.onSurface,
                         )
                     }
+                } else {
+                    Icon(
+                        Icons.Filled.Download,
+                        contentDescription = "Downloads",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
                 }
             }
             Box(

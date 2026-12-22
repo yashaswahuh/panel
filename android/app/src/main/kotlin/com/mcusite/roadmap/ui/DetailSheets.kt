@@ -12,6 +12,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,14 +25,18 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -49,12 +54,16 @@ import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -84,6 +93,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -93,13 +103,17 @@ import com.mcusite.roadmap.ComicLibraryEntry
 import com.mcusite.roadmap.ComicSource
 import com.mcusite.roadmap.Era
 import com.mcusite.roadmap.IssueDetail
+import com.mcusite.roadmap.LookupItem
 import com.mcusite.roadmap.MarvelApi
 import com.mcusite.roadmap.Milestone
 import com.mcusite.roadmap.ResolvedIssue
 import com.mcusite.roadmap.WikiDetail
+import com.mcusite.roadmap.cleanComicFileName
 import com.mcusite.roadmap.decodeBase64Cover
 import com.mcusite.roadmap.estimateScope
 import com.mcusite.roadmap.filterDbSourcesForPublisher
+import com.mcusite.roadmap.formatComicDisplayTitle
+import com.mcusite.roadmap.isNeedsConversionFormat
 import com.mcusite.roadmap.loadLocalCoverThumbnail
 import com.mcusite.roadmap.openOrDownloadSourceUrl
 import com.mcusite.roadmap.openUrl
@@ -153,14 +167,14 @@ fun SourcesActionSection(
             enabled.forEach { src ->
                 val handleClick: () -> Unit = {
                     val directUrl = preResolvedLinks[src.id]
-                    if (!directUrl.isNullOrBlank()) {
-                        openOrDownloadSourceUrl(context, src, query, directUrl, onFeedback)
-                    } else if (src.id == "getcomics" || src.id == "comics_codes") {
+                    if (src.id == "getcomics" || (src.id == "comics_codes" && directUrl.isNullOrBlank())) {
                         scope.launch {
-                            onFeedback("Finding ${src.name} page…")
-                            val resolved = MarvelApi.resolveSourcePageUrl(src, query, null, yearHint)
+                            onFeedback(if (src.id == "getcomics") "Finding GetComics direct download…" else "Finding ${src.name} page…")
+                            val resolved = MarvelApi.resolveSourcePageUrl(src, query, directUrl, yearHint)
                             openOrDownloadSourceUrl(context, src, query, resolved, onFeedback)
                         }
+                    } else if (!directUrl.isNullOrBlank()) {
+                        openOrDownloadSourceUrl(context, src, query, directUrl, onFeedback)
                     } else {
                         triggerComicSource(context, src, query, onFeedback)
                     }
@@ -559,6 +573,8 @@ fun IssueDetailContent(
     onFeedback: (String) -> Unit,
     onReadLocalComic: ((ComicLibraryEntry) -> Unit)? = null,
     onRematchLocalComic: ((ComicLibraryEntry) -> Unit)? = null,
+    onSelectManualMatch: ((ComicLibraryEntry, LookupItem) -> Unit)? = null,
+    onConvertLocalComic: ((ComicLibraryEntry) -> Unit)? = null,
     isMarkedRead: Boolean = false,
     onToggleMarkRead: (() -> Unit)? = null,
     onAddToPullList: (() -> Unit)? = null,
@@ -571,6 +587,7 @@ fun IssueDetailContent(
     var showAppearances by remember(target.titleOrUrl) { mutableStateOf(true) }
     var showNotes by remember(target.titleOrUrl) { mutableStateOf(false) }
     var showTrivia by remember(target.titleOrUrl) { mutableStateOf(false) }
+    var showRematchDialog by remember(localEntry?.id) { mutableStateOf(false) }
     var localThumb by remember(localEntry?.filePath) { mutableStateOf<ImageBitmap?>(null) }
 
     LaunchedEffect(localEntry?.filePath) {
@@ -593,9 +610,10 @@ fun IssueDetailContent(
     }
 
     val coverUrl = detail?.coverUrl ?: target.thumbHint ?: localEntry?.coverUrl
-    val displayTitle = detail?.title ?: localEntry?.title ?: MarvelApi.extractWikiTitle(target.titleOrUrl)
+    val rawTitle = detail?.title ?: localEntry?.title ?: MarvelApi.extractWikiTitle(target.titleOrUrl)
+    val displayTitle = formatComicDisplayTitle(rawTitle)
     val externalUrl = detail?.url ?: target.fallbackUrl ?: localEntry?.matchedUrl
-        ?: "https://${MarvelApi.fandomHostForPublisher(target.publisherId, displayTitle)?.first ?: "marvel.fandom.com"}/wiki/${urlEnc(displayTitle.replace(' ', '_'))}"
+        ?: "https://${MarvelApi.fandomHostForPublisher(target.publisherId, rawTitle)?.first ?: "marvel.fandom.com"}/wiki/${urlEnc(rawTitle.replace(' ', '_'))}"
     val effectivePub = target.publisherId ?: MarvelApi.inferPublisherFromUrl(externalUrl)
     val openSourceLabel = detail?.sourceLabel ?: when (effectivePub) {
         "dc" -> "DC DB"
@@ -783,13 +801,22 @@ fun IssueDetailContent(
                             }
                             PanelProgressBar(progress = pct, height = 4.dp)
                         }
-                        PanelPrimaryButton(
-                            text = if (localEntry.currentPage > 0) "Resume reading" else "Read now",
-                            icon = Icons.Filled.PlayArrow,
-                            onClick = { onReadLocalComic(localEntry) },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        if (!localEntry.originalFileName.isNullOrBlank() || onRematchLocalComic != null) {
+                        if (isNeedsConversionFormat(localEntry.format) && onConvertLocalComic != null) {
+                            PanelPrimaryButton(
+                                text = "Convert to CBZ",
+                                icon = Icons.Filled.Sync,
+                                onClick = { onConvertLocalComic(localEntry) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        } else {
+                            PanelPrimaryButton(
+                                text = if (localEntry.currentPage > 0) "Resume reading" else "Read now",
+                                icon = Icons.Filled.PlayArrow,
+                                onClick = { onReadLocalComic(localEntry) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        if (!localEntry.originalFileName.isNullOrBlank() || onRematchLocalComic != null || onSelectManualMatch != null) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -803,9 +830,12 @@ fun IssueDetailContent(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
                                 )
-                                if (onRematchLocalComic != null) {
+                                if (onSelectManualMatch != null || onRematchLocalComic != null) {
                                     TextButton(
-                                        onClick = { onRematchLocalComic(localEntry) },
+                                        onClick = {
+                                            if (onSelectManualMatch != null) showRematchDialog = true
+                                            else onRematchLocalComic?.invoke(localEntry)
+                                        },
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                                     ) {
                                         Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
@@ -970,6 +1000,21 @@ fun IssueDetailContent(
             }
         }
     }
+
+    if (showRematchDialog && localEntry != null && onSelectManualMatch != null) {
+        RematchComicDialog(
+            entry = localEntry,
+            onSelectMatch = { item ->
+                showRematchDialog = false
+                onSelectManualMatch(localEntry, item)
+            },
+            onAutoDetect = {
+                showRematchDialog = false
+                onRematchLocalComic?.invoke(localEntry)
+            },
+            onDismiss = { showRematchDialog = false },
+        )
+    }
 }
 
 @Composable
@@ -1045,6 +1090,160 @@ fun DbSourcesSection(
             }
         }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RematchComicDialog(
+    entry: ComicLibraryEntry,
+    onSelectMatch: (LookupItem) -> Unit,
+    onAutoDetect: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var query by remember(entry.id) { mutableStateOf(cleanComicFileName(entry.originalFileName ?: entry.title)) }
+    var dbSrc by remember { mutableStateOf("fandom") }
+    var results by remember { mutableStateOf<List<LookupItem>>(emptyList()) }
+    var searching by remember { mutableStateOf(false) }
+    var errMsg by remember { mutableStateOf<String?>(null) }
+
+    fun runSearch(q: String, src: String) {
+        val trimmed = q.trim()
+        if (trimmed.isEmpty()) return
+        scope.launch {
+            searching = true
+            errMsg = null
+            try {
+                results = when (src) {
+                    "dc" -> MarvelApi.searchDcDb(trimmed)
+                    "image" -> MarvelApi.searchImageDb(trimmed)
+                    "dark_horse" -> MarvelApi.searchDarkHorseDb(trimmed)
+                    "wiki" -> MarvelApi.searchWikipedia(trimmed)
+                    else -> MarvelApi.searchMarvelDb(trimmed)
+                }
+            } catch (e: Exception) {
+                errMsg = e.message ?: "Search failed"
+                results = emptyList()
+            } finally {
+                searching = false
+            }
+        }
+    }
+
+    LaunchedEffect(entry.id, dbSrc) {
+        runSearch(query, dbSrc)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Match Comic", style = MaterialTheme.typography.titleLarge) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = { Text("Search title") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { runSearch(query, dbSrc) }),
+                    trailingIcon = {
+                        IconButton(onClick = { runSearch(query, dbSrc) }) {
+                            Icon(Icons.Filled.Search, contentDescription = "Search")
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    listOf(
+                        "fandom" to "Marvel",
+                        "dc" to "DC",
+                        "image" to "Image",
+                        "dark_horse" to "Dark Horse",
+                        "wiki" to "Wiki",
+                    ).forEach { (id, label) ->
+                        FilterChip(
+                            selected = dbSrc == id,
+                            onClick = { dbSrc = id },
+                            label = { Text(label, fontSize = 11.sp) },
+                        )
+                    }
+                }
+                if (searching) {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                    }
+                } else if (errMsg != null) {
+                    Text(errMsg!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                } else if (results.isEmpty()) {
+                    Text("No matches found. Try editing the search.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 280.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(results, key = { it.url.ifBlank { it.title } }) { item ->
+                            Surface(
+                                shape = PanelShapes.card,
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(PanelShapes.card)
+                                    .clickable { onSelectMatch(item) },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(width = 40.dp, height = 58.dp)
+                                            .clip(PanelShapes.thumb)
+                                            .background(MaterialTheme.colorScheme.surface),
+                                    ) {
+                                        if (!item.thumb.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = item.thumb,
+                                                contentDescription = item.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        }
+                                    }
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            formatComicDisplayTitle(item.title),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            item.extract,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+        dismissButton = {
+            TextButton(onClick = onAutoDetect) { Text("Auto-detect") }
+        },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

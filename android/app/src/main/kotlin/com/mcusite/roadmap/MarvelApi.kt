@@ -19,11 +19,13 @@ object MarvelApi {
     private val issueDetailCache = ConcurrentHashMap<String, IssueDetail>()
     private val volumePrefixCache = ConcurrentHashMap<String, String>()
     private val resolvedSourceUrlCache = ConcurrentHashMap<String, String>()
+    private val getComicsDlsCache = ConcurrentHashMap<String, Pair<String, Long>>()
 
     fun clearCache() {
         issueDetailCache.clear()
         volumePrefixCache.clear()
         resolvedSourceUrlCache.clear()
+        getComicsDlsCache.clear()
     }
 
     private val wpStopWords = setOf("the", "and", "of", "in", "to", "for", "a", "an", "on", "at", "by", "with", "vol", "from", "part")
@@ -161,63 +163,166 @@ object MarvelApi {
         return score
     }
 
+    private val GETCOMICS_ANCHOR_RE = Regex("""<a\b([^>]*)>([\s\S]*?)</a>""", RegexOption.IGNORE_CASE)
+    private val GETCOMICS_HREF_RE = Regex("""href\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    private val GETCOMICS_TITLE_ATTR_RE = Regex("""title\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    private val GETCOMICS_DLS_URL_RE = Regex(
+        """^https?://(?:www\.)?getcomics\.(?:org|info)/(?:dls/|cat\.php|share/uploads/).+""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    fun isGetComicsDirectDownloadUrl(url: String): Boolean = GETCOMICS_DLS_URL_RE.matches(url.trim())
+    private val GETCOMICS_THIRD_PARTY_RE = Regex(
+        """\b(mega|mediafire|pixeldrain|terabox|userscloud|zippyshare|dropapk|ufile|gofile|1fichier|katfile|rapidgator|uploaded|turbobit|read\s*online|torrent|magnet)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val GETCOMICS_SECTION_NUM_RE = Regex(
+        """(?:\b(?:vol(?:ume)?|book|part|pt)\.?\s*#?\s*|#\s*)0*(\d{1,4})(?:\s*[-–]\s*0*(\d{1,4}))?\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private fun isGetComicsPostUrl(url: String): Boolean {
+        val low = url.trim().lowercase()
+        if (!low.startsWith("https://getcomics.org/") && !low.startsWith("http://getcomics.org/") &&
+            !low.startsWith("https://www.getcomics.org/") && !low.startsWith("http://www.getcomics.org/")
+        ) return false
+        if ("?s=" in low || "/?s=" in low || "/dls/" in low || "/cat/" in low || "/tag/" in low || "/how-to-download" in low) {
+            return false
+        }
+        val path = low.substringAfter("getcomics.org/").trim('/')
+        return path.isNotEmpty() && !path.startsWith("page/")
+    }
+
+    internal fun extractGetComicsDirectDownloadUrl(html: String, queryHint: String = ""): String? {
+        if (html.isBlank()) return null
+        val targetNum = extractComicVolumeNumber(queryHint)
+            ?: Regex("""#\s*0*(\d{1,4})\b""").find(queryHint)?.groupValues?.getOrNull(1)?.toIntOrNull()
+
+        var bestHref: String? = null
+        var bestScore = 0
+
+        for (m in GETCOMICS_ANCHOR_RE.findAll(html)) {
+            val attrs = m.groupValues[1]
+            val rawHref = GETCOMICS_HREF_RE.find(attrs)?.groupValues?.getOrNull(1)?.trim() ?: continue
+            val href = rawHref.replace("&amp;", "&")
+            if (!GETCOMICS_DLS_URL_RE.matches(href)) continue
+
+            val textLabel = stripHtmlTags(m.groupValues[2])
+            val titleAttr = stripHtmlTags(GETCOMICS_TITLE_ATTR_RE.find(attrs)?.groupValues?.getOrNull(1).orEmpty())
+            val combinedLabel = "$textLabel $titleAttr".lowercase().trim()
+            if (GETCOMICS_THIRD_PARTY_RE.containsMatchIn(combinedLabel)) continue
+
+            var score = when {
+                "download now" in combinedLabel || "main server" in combinedLabel || "direct download" in combinedLabel -> 100
+                "mirror download" in combinedLabel || "mirror server" in combinedLabel || "alternative download" in combinedLabel -> 70
+                else -> 30
+            }
+
+            if (targetNum != null) {
+                val ctxStart = (m.range.first - 340).coerceAtLeast(0)
+                val ctx = stripHtmlTags(html.substring(ctxStart, m.range.first))
+                val lastMarker = GETCOMICS_SECTION_NUM_RE.findAll(ctx).lastOrNull()
+                if (lastMarker != null) {
+                    val a = lastMarker.groupValues[1].toIntOrNull()
+                    val b = lastMarker.groupValues.getOrNull(2)?.takeIf { it.isNotBlank() }?.toIntOrNull() ?: a
+                    if (a != null && b != null) {
+                        score += if (targetNum in a..b) {
+                            if (a == b) 60 else 45
+                        } else {
+                            -40
+                        }
+                    }
+                }
+            }
+
+            if (score > bestScore) {
+                bestScore = score
+                bestHref = href
+            }
+        }
+        return bestHref
+    }
+
+    private suspend fun resolveGetComicsDirectFromPost(postUrl: String, queryHint: String): String {
+        if (!isGetComicsPostUrl(postUrl)) return postUrl
+        val dlsKey = "$postUrl::${queryHint.lowercase().trim()}"
+        val now = System.currentTimeMillis()
+        getComicsDlsCache[dlsKey]?.let { (cachedUrl, ts) ->
+            if (now - ts < 15 * 60_000L) return cachedUrl
+        }
+        val direct = withContext(Dispatchers.IO) {
+            val html = runCatching { httpGet(postUrl) }.getOrNull() ?: return@withContext null
+            extractGetComicsDirectDownloadUrl(html, queryHint)
+        }
+        if (!direct.isNullOrBlank()) {
+            getComicsDlsCache[dlsKey] = direct to now
+            return direct
+        }
+        return postUrl
+    }
+
     suspend fun resolveSourcePageUrl(
         source: ComicSource,
         query: String,
         preResolvedUrl: String? = null,
         yearHint: String? = null,
     ): String {
-        if (!preResolvedUrl.isNullOrBlank()) return preResolvedUrl
-        val parsed = parseSourceQuery(query, yearHint)
-        val displayFallbackQuery = if (parsed.series != null && parsed.issueNum != null) {
-            "${parsed.series} #${parsed.issueNum}"
-        } else query
-        val fallback = buildSourceUrl(source.urlTemplate, displayFallbackQuery)
-        val host = when (source.id) {
-            "getcomics" -> "getcomics.org"
-            "comics_codes" -> "comics.codes"
-            else -> return fallback
-        }
-        val cleanQuery = displayFallbackQuery
-            .replace(Regex("\\([^)]*\\)"), " ")
-            .replace("#", " ")
-            .replace(Regex("[:–—]"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-        if (cleanQuery.isBlank()) return fallback
-
-        val cacheKey = "${source.id}::${cleanQuery.lowercase()}::${parsed.targetYear ?: ""}"
-        resolvedSourceUrlCache[cacheKey]?.let { return it }
-
-        val resolved = withContext(Dispatchers.IO) {
-            val candidates = buildList {
-                if (parsed.targetYear != null) add("$cleanQuery ${parsed.targetYear}")
-                add(cleanQuery)
-                val words = cleanQuery.split(" ").filter { it.isNotBlank() }
-                if (words.size > 4) add(words.take(4).joinToString(" "))
-            }.distinct()
-
-            var bestUrl: String? = null
-            var bestScore = 34
-            for (q in candidates) {
-                val apiUrl = "https://$host/wp-json/wp/v2/search?search=${enc(q)}&per_page=8&_fields=url,title"
-                val arr = runCatching { JSONArray(httpGet(apiUrl)) }.getOrNull() ?: continue
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val u = obj.optString("url").trim()
-                    val t = obj.optString("title").trim()
-                    val s = scoreWpSearchCandidate(q, query, t, u, yearHint)
-                    if (s > bestScore) {
-                        bestScore = s
-                        bestUrl = u
-                    }
-                }
-                if (bestUrl != null && bestScore >= 45) break
+        val pageUrl = if (!preResolvedUrl.isNullOrBlank()) {
+            preResolvedUrl.trim()
+        } else {
+            val parsed = parseSourceQuery(query, yearHint)
+            val displayFallbackQuery = if (parsed.series != null && parsed.issueNum != null) {
+                "${parsed.series} #${parsed.issueNum}"
+            } else query
+            val fallback = buildSourceUrl(source.urlTemplate, displayFallbackQuery)
+            val host = when (source.id) {
+                "getcomics" -> "getcomics.org"
+                "comics_codes" -> "comics.codes"
+                else -> return fallback
             }
-            bestUrl ?: fallback
+            val cleanQuery = displayFallbackQuery
+                .replace(Regex("\\([^)]*\\)"), " ")
+                .replace("#", " ")
+                .replace(Regex("[:–—]"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (cleanQuery.isBlank()) return fallback
+
+            val cacheKey = "${source.id}::${cleanQuery.lowercase()}::${parsed.targetYear ?: ""}"
+            resolvedSourceUrlCache[cacheKey] ?: withContext(Dispatchers.IO) {
+                val candidates = buildList {
+                    if (parsed.targetYear != null) add("$cleanQuery ${parsed.targetYear}")
+                    add(cleanQuery)
+                    val words = cleanQuery.split(" ").filter { it.isNotBlank() }
+                    if (words.size > 4) add(words.take(4).joinToString(" "))
+                }.distinct()
+
+                var bestUrl: String? = null
+                var bestScore = 34
+                for (q in candidates) {
+                    val apiUrl = "https://$host/wp-json/wp/v2/search?search=${enc(q)}&per_page=8&_fields=url,title"
+                    val arr = runCatching { JSONArray(httpGet(apiUrl)) }.getOrNull() ?: continue
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val u = obj.optString("url").trim()
+                        val t = obj.optString("title").trim()
+                        val s = scoreWpSearchCandidate(q, query, t, u, yearHint)
+                        if (s > bestScore) {
+                            bestScore = s
+                            bestUrl = u
+                        }
+                    }
+                    if (bestUrl != null && bestScore >= 45) break
+                }
+                (bestUrl ?: fallback).also { resolvedSourceUrlCache[cacheKey] = it }
+            }
         }
-        resolvedSourceUrlCache[cacheKey] = resolved
-        return resolved
+
+        return if (source.id == "getcomics") {
+            resolveGetComicsDirectFromPost(pageUrl, query)
+        } else {
+            pageUrl
+        }
     }
 
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
@@ -1208,12 +1313,24 @@ object MarvelApi {
         sorted.map { item -> item.copy(thumb = officialCovers[item.title] ?: item.thumb) }
     }
 
-    suspend fun searchWikipedia(query: String): List<LookupItem> = withContext(Dispatchers.IO) {
-        val q = query.trim()
-        if (q.isEmpty()) return@withContext emptyList()
-        val url = "https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${enc(q)}&gsrlimit=8&prop=extracts|pageimages|info&piprop=original|thumbnail&pithumbsize=800&inprop=url&exintro=1&explaintext=1&exchars=260&pilicense=any&format=json"
+    private val WIKI_COMIC_SIGNAL_RE = Regex(
+        """\b(comics?|comic[- ]books?|graphic novels?|manga|manhwa|webtoon|superhero(?:es)?|supervillain(?:s)?|marvel comics|marvel universe|marvel cinematic|dc comics|dc universe|image comics|dark horse|idw publishing|vertigo comics|valiant comics|boom! studios|archie comics|cartoonist|fictional (?:character|superhero|team|organization|universe)|antihero|gotham city|kryptonian|justice league|issue #|miniseries|one-shot|crossover event|comic strip)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val WIKI_COMIC_QUERY_HINT_RE = Regex(
+        """\b(comics?|graphic novel|manga|superhero|marvel|dc)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    internal fun isComicWikipediaEntry(title: String, extract: String): Boolean {
+        val combined = "$title $extract"
+        return WIKI_COMIC_SIGNAL_RE.containsMatchIn(combined)
+    }
+
+    private fun queryWikipediaRaw(searchQuery: String, limit: Int): List<LookupItem> {
+        val url = "https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${enc(searchQuery)}&gsrlimit=$limit&prop=extracts|pageimages|info&piprop=original|thumbnail&pithumbsize=800&inprop=url&exintro=1&explaintext=1&exchars=260&pilicense=any&format=json"
         val root = JSONObject(httpGet(url))
-        val pagesObj = root.optJSONObject("query")?.optJSONObject("pages") ?: return@withContext emptyList()
+        val pagesObj = root.optJSONObject("query")?.optJSONObject("pages") ?: return emptyList()
         val rawList = mutableListOf<Pair<Int, LookupItem>>()
         val keys = pagesObj.keys()
         while (keys.hasNext()) {
@@ -1227,7 +1344,24 @@ object MarvelApi {
                 ?: "https://en.wikipedia.org/wiki/${enc(title.replace(" ", "_"))}"
             rawList.add(idx to LookupItem(title = title, thumb = thumb, extract = extract, url = fullUrl, sourceName = "Wikipedia", publisherId = ""))
         }
-        rawList.sortedBy { it.first }.map { it.second }
+        return rawList.sortedBy { it.first }.map { it.second }
+    }
+
+    suspend fun searchWikipedia(query: String): List<LookupItem> = withContext(Dispatchers.IO) {
+        val q = query.trim()
+        if (q.isEmpty()) return@withContext emptyList()
+        val biasedQuery = if (WIKI_COMIC_QUERY_HINT_RE.containsMatchIn(q)) {
+            q
+        } else {
+            """$q (comics OR "comic book" OR "graphic novel" OR manga OR superhero)"""
+        }
+        val filtered = queryWikipediaRaw(biasedQuery, 20)
+            .filter { isComicWikipediaEntry(it.title, it.extract) }
+            .take(8)
+        if (filtered.isNotEmpty()) return@withContext filtered
+        queryWikipediaRaw("$q comic book", 15)
+            .filter { isComicWikipediaEntry(it.title, it.extract) }
+            .take(8)
     }
 
     private fun fetchWikipediaPlotSection(wikiTitle: String): String? {

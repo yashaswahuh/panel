@@ -136,11 +136,17 @@ fun SettingsScreen(
     sources: List<ComicSource>,
     dbSources: List<ComicSource>,
     folders: List<LibraryFolder>,
+    downloadFolder: LibraryFolder? = null,
+    deleteOriginalAfterConvert: Boolean = false,
     onUpdateProfile: (UserProfile) -> Unit,
     onReplayOnboarding: () -> Unit,
     onAddFolder: (Uri) -> Unit,
     onRemoveFolder: (String) -> Unit,
     onRescanFolders: () -> Unit = {},
+    onSetDownloadFolder: (Uri) -> Unit = {},
+    onClearDownloadFolder: () -> Unit = {},
+    onConvertComicToCbz: (Uri) -> Unit = {},
+    onToggleDeleteOriginalAfterConvert: (Boolean) -> Unit = {},
     onSelectThemeMode: (String) -> Unit,
     onToggleAmoledDark: (Boolean) -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit,
@@ -173,6 +179,12 @@ fun SettingsScreen(
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) onAddFolder(uri)
+    }
+    val downloadFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) onSetDownloadFolder(uri)
+    }
+    val convertPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) onConvertComicToCbz(uri)
     }
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -292,7 +304,7 @@ fun SettingsScreen(
                             SettingsNavRow(
                                 icon = Icons.Filled.Info,
                                 title = "About",
-                                value = "Panel v0.3.0",
+                                value = "Panel v0.4.0",
                                 onClick = { currentPage = SettingsPage.About },
                             )
                         }
@@ -526,7 +538,7 @@ fun SettingsScreen(
                             SettingsToggleRow(
                                 icon = Icons.Filled.TouchApp,
                                 title = "Tap zones",
-                                value = "Left/right thirds turn pages, center toggles controls",
+                                value = "Left/right edges turn pages, center toggles controls",
                                 checked = tapZonesEnabled,
                                 onCheckedChange = onToggleTapZones,
                             )
@@ -601,6 +613,55 @@ fun SettingsScreen(
                                     }
                                 }
                             }
+                            SettingsDivider()
+                        }
+                        item(key = "lib_download_dir") {
+                            Column(
+                                modifier = Modifier.padding(PanelSpacing.screenPadding),
+                                verticalArrangement = Arrangement.spacedBy(PanelSpacing.sm),
+                            ) {
+                                Text("Download location", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    downloadFolder?.label ?: "Downloads/PanelComics (Default)",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(PanelSpacing.sm), modifier = Modifier.fillMaxWidth()) {
+                                    PanelSecondaryButton(
+                                        text = "Choose folder",
+                                        icon = Icons.Filled.FolderOpen,
+                                        onClick = { downloadFolderPicker.launch(null) },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (downloadFolder != null) {
+                                        TextButton(onClick = onClearDownloadFolder) {
+                                            Text("Reset")
+                                        }
+                                    }
+                                }
+                            }
+                            SettingsDivider()
+                        }
+                        item(key = "lib_convert") {
+                            SettingsNavRow(
+                                icon = Icons.Filled.Sync,
+                                title = "Convert comic to CBZ",
+                                value = "Convert .cbr, .cb7, .cbt, or .pdf to .cbz",
+                                trailingText = "Pick file",
+                                onClick = { convertPicker.launch(arrayOf("*/*")) },
+                            )
+                            SettingsDivider()
+                        }
+                        item(key = "lib_delete_orig") {
+                            SettingsToggleRow(
+                                icon = Icons.Filled.Delete,
+                                title = "Delete original after converting",
+                                value = "Remove old file once converted to .cbz",
+                                checked = deleteOriginalAfterConvert,
+                                onCheckedChange = onToggleDeleteOriginalAfterConvert,
+                            )
                             SettingsDivider()
                         }
                         item(key = "lib_cache") {
@@ -731,7 +792,7 @@ fun SettingsScreen(
                             SettingsNavRow(
                                 icon = Icons.Filled.Info,
                                 title = "Panel",
-                                value = "Version 0.3.0 · Comic browser, downloader, and reader",
+                                value = "Version 0.4.0 · Comic browser, downloader, and reader",
                                 onClick = {},
                             )
                         }
@@ -767,7 +828,7 @@ fun SettingsScreen(
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text("Direct download", style = MaterialTheme.typography.bodyMedium)
-                            Text("Only .cbz, .cbr, .zip, .pdf allowed", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Only .cbz, .cbr, .cbs, .cbt, .cb7, .zip, .pdf, .epub allowed", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(checked = isDirect, onCheckedChange = { isDirect = it })
                     }
@@ -805,7 +866,7 @@ fun SettingsScreen(
             title = { Text("How to add a source", style = MaterialTheme.typography.titleLarge) },
             text = {
                 Text(
-                    "Enter any HTTPS search URL and replace the search term with {query}. Example: https://example.org/search?q={query}\n\nEnable Direct download only for links that point directly to .cbz, .cbr, .zip, or .pdf files.",
+                    "Enter any HTTPS search URL and replace the search term with {query}. Example: https://example.org/search?q={query}\n\nEnable Direct download only for links that point directly to .cbz, .cbr, .cbs, .cbt, .cb7, .zip, .pdf, or .epub files.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             },

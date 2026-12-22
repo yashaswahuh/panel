@@ -61,6 +61,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.RestartAlt
@@ -97,12 +99,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -142,6 +146,8 @@ import androidx.compose.animation.core.animateTo
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+private const val EDGE_TAP_FRACTION = 0.22f
 
 enum class ReaderMode(val label: String) {
     LTR("LTR"),
@@ -355,11 +361,112 @@ internal class SeekableZipReader private constructor(
     }
 }
 
+internal data class TarEntryMeta(
+    val name: String,
+    val dataOffset: Long,
+    val size: Long,
+)
+
+internal class TarComicReader private constructor(
+    private val channel: FileChannel,
+    private val backingCloseable: Closeable,
+) : Closeable {
+    private val ioLock = Any()
+    private val entriesMap: Map<String, TarEntryMeta> = parseHeaders()
+    val entryNames: List<String> = entriesMap.keys.toList()
+
+    private fun readAt(pos: Long, len: Int): ByteArray {
+        val buf = ByteBuffer.allocate(len)
+        var offset = pos
+        while (buf.hasRemaining()) {
+            val n = channel.read(buf, offset)
+            if (n <= 0) break
+            offset += n
+        }
+        return if (buf.position() == len) buf.array() else buf.array().copyOf(buf.position())
+    }
+
+    private fun parseHeaders(): Map<String, TarEntryMeta> {
+        val fileSize = channel.size()
+        val out = LinkedHashMap<String, TarEntryMeta>()
+        var pos = 0L
+        while (pos + 512L <= fileSize) {
+            val hdr = readAt(pos, 512)
+            if (hdr.size < 512 || hdr.all { it == 0.toByte() }) break
+            val nameBytes = hdr.copyOfRange(0, 100)
+            val nameEnd = nameBytes.indexOf(0.toByte()).let { if (it < 0) 100 else it }
+            val rawName = String(nameBytes, 0, nameEnd, Charsets.UTF_8)
+            val prefixBytes = hdr.copyOfRange(345, 500)
+            val prefixEnd = prefixBytes.indexOf(0.toByte()).let { if (it < 0) 155 else it }
+            val prefix = String(prefixBytes, 0, prefixEnd, Charsets.UTF_8)
+            val fullName = if (prefix.isNotBlank()) "$prefix/$rawName" else rawName
+            val sizeStr = String(hdr, 124, 12, Charsets.US_ASCII).trim('\u0000', ' ')
+            val size = sizeStr.toLongOrNull(8) ?: 0L
+            val typeFlag = hdr[156].toInt().toChar()
+            val dataOffset = pos + 512L
+            if ((typeFlag == '0' || typeFlag == '\u0000') && fullName.isNotBlank() && size > 0L && dataOffset + size <= fileSize) {
+                out[fullName] = TarEntryMeta(fullName, dataOffset, size)
+            }
+            val blocks = (size + 511L) / 512L
+            pos = dataOffset + blocks * 512L
+        }
+        return out
+    }
+
+    fun readEntryBytes(entryName: String): ByteArray? {
+        val meta = entriesMap[entryName] ?: return null
+        if (meta.size > 32L * 1024L * 1024L) return null
+        return synchronized(ioLock) { readAt(meta.dataOffset, meta.size.toInt()) }
+    }
+
+    override fun close() {
+        runCatching { channel.close() }
+        runCatching { backingCloseable.close() }
+    }
+
+    companion object {
+        fun open(pfd: ParcelFileDescriptor): Result<TarComicReader> = runCatching {
+            val fis = FileInputStream(pfd.fileDescriptor)
+            try {
+                TarComicReader(fis.channel, pfd)
+            } catch (t: Throwable) {
+                runCatching { fis.close() }
+                throw t
+            }
+        }
+
+        fun open(file: File): Result<TarComicReader> = runCatching {
+            val raf = RandomAccessFile(file, "r")
+            try {
+                TarComicReader(raf.channel, raf)
+            } catch (t: Throwable) {
+                runCatching { raf.close() }
+                throw t
+            }
+        }
+    }
+}
+
+internal fun isZipMagic(file: File): Boolean = runCatching {
+    FileInputStream(file).use { fis ->
+        val b = ByteArray(4)
+        fis.read(b) == 4 && b[0] == 0x50.toByte() && b[1] == 0x4B.toByte() && b[2] == 0x03.toByte() && b[3] == 0x04.toByte()
+    }
+}.getOrDefault(false)
+
+private fun isZipMagic(context: Context, uri: Uri): Boolean = runCatching {
+    context.contentResolver.openInputStream(uri)?.use { fis ->
+        val b = ByteArray(4)
+        fis.read(b) == 4 && b[0] == 0x50.toByte() && b[1] == 0x4B.toByte() && b[2] == 0x03.toByte() && b[3] == 0x04.toByte()
+    } ?: false
+}.getOrDefault(false)
+
 class ComicDocument private constructor(
     val format: String,
     val pageCount: Int,
     private val zipFile: ZipFile?,
     private val seekableZip: SeekableZipReader?,
+    private val tarReader: TarComicReader? = null,
     private val zipEntries: List<String>,
     private val pdfRenderer: PdfRenderer?,
     private val pdfFd: ParcelFileDescriptor?,
@@ -375,6 +482,7 @@ class ComicDocument private constructor(
 
         val bmp = when {
             seekableZip != null -> decodeEntryBytes(seekableZip.readEntryBytes(zipEntries[index]), maxDimPx)
+            tarReader != null -> decodeEntryBytes(tarReader.readEntryBytes(zipEntries[index]), maxDimPx)
             zipFile != null -> decodeZipPage(zipFile, zipEntries[index], maxDimPx)
             pdfRenderer != null -> renderPdfPage(pdfRenderer, index, maxDimPx)
             else -> null
@@ -391,6 +499,7 @@ class ComicDocument private constructor(
 
         val bmp = when {
             seekableZip != null -> decodeEntryBytes(seekableZip.readEntryBytes(zipEntries[index]), maxDimPx)
+            tarReader != null -> decodeEntryBytes(tarReader.readEntryBytes(zipEntries[index]), maxDimPx)
             zipFile != null -> decodeZipPage(zipFile, zipEntries[index], maxDimPx)
             pdfRenderer != null -> renderPdfPage(pdfRenderer, index, maxDimPx)
             else -> null
@@ -437,6 +546,7 @@ class ComicDocument private constructor(
 
     override fun close() {
         runCatching { seekableZip?.close() }
+        runCatching { tarReader?.close() }
         runCatching { zipFile?.close() }
         runCatching { pdfRenderer?.close() }
         runCatching { pdfFd?.close() }
@@ -448,9 +558,8 @@ class ComicDocument private constructor(
     companion object {
         fun open(file: File, tempCacheFile: File? = null): Result<ComicDocument> = runCatching {
             val ext = file.extension.lowercase()
-            when (ext) {
-                "cbr", "rar" -> error(".cbr (RAR) archives are not supported natively. Convert to .cbz, .zip, or .pdf.")
-                "pdf" -> {
+            when {
+                ext == "pdf" -> {
                     val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
                     val renderer = PdfRenderer(fd)
                     val count = renderer.pageCount
@@ -459,7 +568,21 @@ class ComicDocument private constructor(
                         fd.close()
                         error("PDF contains no readable pages.")
                     }
-                    ComicDocument("PDF", count, null, null, emptyList(), renderer, fd, tempCacheFile)
+                    ComicDocument("PDF", count, null, null, null, emptyList(), renderer, fd, tempCacheFile)
+                }
+                ext == "cbt" || ext == "tar" -> {
+                    val tar = TarComicReader.open(file).getOrThrow()
+                    val names = tar.entryNames
+                        .filter { isComicImageEntry(it) }
+                        .sortedWith { a, b -> naturalComicCompare(a, b) }
+                    if (names.isEmpty()) {
+                        tar.close()
+                        error("No comic images (.jpg, .png, .webp) found inside archive.")
+                    }
+                    ComicDocument(ext.uppercase(), names.size, null, null, tar, names, null, null, tempCacheFile)
+                }
+                ext in setOf("cbr", "rar", "cb7", "7z", "cba") && !isZipMagic(file) -> {
+                    error(".$ext archives are not supported natively unless ZIP-based. Convert to .cbz, .cbs, .cbt, .zip, or .pdf.")
                 }
                 else -> {
                     val zip = ZipFile(file)
@@ -473,10 +596,11 @@ class ComicDocument private constructor(
                         error("No comic images (.jpg, .png, .webp) found inside archive.")
                     }
                     ComicDocument(
-                        format = if (ext == "cbz") "CBZ" else "ZIP",
+                        format = ext.uppercase().ifBlank { "CBZ" },
                         pageCount = names.size,
                         zipFile = zip,
                         seekableZip = null,
+                        tarReader = null,
                         zipEntries = names,
                         pdfRenderer = null,
                         pdfFd = null,
@@ -490,9 +614,8 @@ class ComicDocument private constructor(
             val rawName = queryDisplayName(context, uri)
             val ext = rawName.substringAfterLast('.', "").lowercase()
                 .ifBlank { formatHint?.lowercase().orEmpty() }
-            when (ext) {
-                "cbr", "rar" -> error(".cbr (RAR) archives are not supported natively. Convert to .cbz, .zip, or .pdf.")
-                "pdf" -> {
+            when {
+                ext == "pdf" -> {
                     val pfd = context.contentResolver.openFileDescriptor(uri, "r")
                         ?: error("Could not open PDF descriptor.")
                     try {
@@ -503,11 +626,33 @@ class ComicDocument private constructor(
                             pfd.close()
                             error("PDF contains no readable pages.")
                         }
-                        ComicDocument("PDF", count, null, null, emptyList(), renderer, pfd)
+                        ComicDocument("PDF", count, null, null, null, emptyList(), renderer, pfd)
                     } catch (t: Throwable) {
                         runCatching { pfd.close() }
                         throw t
                     }
+                }
+                ext == "cbt" || ext == "tar" -> {
+                    val pfd = context.contentResolver.openFileDescriptor(uri, "r")
+                    if (pfd != null) {
+                        val tarRes = TarComicReader.open(pfd)
+                        val reader = tarRes.getOrNull()
+                        if (reader != null) {
+                            val names = reader.entryNames
+                                .filter { isComicImageEntry(it) }
+                                .sortedWith { a, b -> naturalComicCompare(a, b) }
+                            if (names.isEmpty()) {
+                                reader.close()
+                                error("No comic images (.jpg, .png, .webp) found inside archive.")
+                            }
+                            return@runCatching ComicDocument(ext.uppercase(), names.size, null, null, reader, names, null, null)
+                        }
+                        runCatching { pfd.close() }
+                    }
+                    error("Could not read .$ext archive.")
+                }
+                ext in setOf("cbr", "rar", "cb7", "7z", "cba") && !isZipMagic(context, uri) -> {
+                    error(".$ext archives are not supported natively unless ZIP-based. Convert to .cbz, .cbs, .cbt, .zip, or .pdf.")
                 }
                 else -> {
                     val pfd = context.contentResolver.openFileDescriptor(uri, "r")
@@ -523,10 +668,11 @@ class ComicDocument private constructor(
                                 error("No comic images (.jpg, .png, .webp) found inside archive.")
                             }
                             return@runCatching ComicDocument(
-                                format = if (ext == "cbz" || ext.isBlank()) "CBZ" else "ZIP",
+                                format = ext.uppercase().ifBlank { "CBZ" },
                                 pageCount = names.size,
                                 zipFile = null,
                                 seekableZip = reader,
+                                tarReader = null,
                                 zipEntries = names,
                                 pdfRenderer = null,
                                 pdfFd = null,
@@ -536,7 +682,7 @@ class ComicDocument private constructor(
                     }
                     // Fallback only when provider returns a non-seekable pipe: stage in cacheDir and delete on close()
                     val tmpDir = File(context.cacheDir, "reader_tmp").apply { mkdirs() }
-                    val safeExt = if (ext == "zip") "zip" else "cbz"
+                    val safeExt = ext.ifBlank { "cbz" }
                     val tmpFile = File.createTempFile("comic_", ".$safeExt", tmpDir)
                     val copied = context.contentResolver.openInputStream(uri)?.use { input ->
                         tmpFile.outputStream().use { out -> input.copyTo(out) }
@@ -558,13 +704,16 @@ class ComicDocument private constructor(
 
 private val localThumbCache = ConcurrentHashMap<String, ImageBitmap>()
 
+internal fun resolveLocalFile(filePath: String): File =
+    if (filePath.startsWith("file://")) File(Uri.parse(filePath).path ?: filePath) else File(filePath)
+
 suspend fun loadLocalCoverThumbnail(context: Context, filePath: String): ImageBitmap? = withContext(Dispatchers.IO) {
     localThumbCache[filePath]?.let { return@withContext it }
     runCatching {
         val doc = if (filePath.startsWith("content://")) {
             ComicDocument.open(context, Uri.parse(filePath)).getOrNull()
         } else {
-            val file = File(filePath).takeIf { it.exists() } ?: return@runCatching null
+            val file = resolveLocalFile(filePath).takeIf { it.exists() } ?: return@runCatching null
             ComicDocument.open(file).getOrNull()
         } ?: return@runCatching null
         try {
@@ -604,7 +753,29 @@ suspend fun importComicUri(context: Context, uri: Uri): Result<ComicLibraryEntry
         val ext = rawName.substringAfterLast('.', "").lowercase()
         val directDoc = ComicDocument.open(context, uri).getOrNull()
         val (targetPath, doc) = if (directDoc != null) {
-            uri.toString() to directDoc
+            val resolvedId = if (uri.scheme == "file") {
+                uri.path?.let { File(it).absolutePath } ?: uri.toString()
+            } else {
+                uri.toString()
+            }
+            resolvedId to directDoc
+        } else if (isNeedsConversionFormat(ext)) {
+            val origName = rawName.substringBeforeLast('.').ifBlank { rawName }
+            val resolvedId = if (uri.scheme == "file") {
+                uri.path?.let { File(it).absolutePath } ?: uri.toString()
+            } else {
+                uri.toString()
+            }
+            return@runCatching ComicLibraryEntry(
+                id = resolvedId,
+                title = cleanComicFileName(origName),
+                filePath = resolvedId,
+                format = ext.uppercase(),
+                currentPage = 0,
+                totalPages = 0,
+                lastOpenedAt = System.currentTimeMillis(),
+                originalFileName = origName,
+            )
         } else {
             // Transient ACTION_VIEW URIs that cannot be reopened later: stage in cacheDir (never filesDir)
             val safeName = rawName.replace(Regex("[^a-zA-Z0-9._ -]+"), "_").trim().ifBlank { "comic.cbz" }
@@ -622,12 +793,7 @@ suspend fun importComicUri(context: Context, uri: Uri): Result<ComicLibraryEntry
         }
         val total = doc.pageCount
         val format = doc.format.ifBlank {
-            when (ext) {
-                "pdf" -> "PDF"
-                "zip" -> "ZIP"
-                "cbr", "rar" -> "CBR"
-                else -> "CBZ"
-            }
+            ext.uppercase().ifBlank { "CBZ" }
         }
         doc.close()
 
@@ -650,6 +816,15 @@ fun persistTreePermission(context: Context, uri: Uri) {
         context.contentResolver.takePersistableUriPermission(
             uri,
             Intent.FLAG_GRANT_READ_URI_PERMISSION,
+        )
+    }
+}
+
+fun persistReadWriteTreePermission(context: Context, uri: Uri) {
+    runCatching {
+        context.contentResolver.takePersistableUriPermission(
+            uri,
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
         )
     }
 }
@@ -714,9 +889,16 @@ suspend fun scanComicsFolders(
 
                         val ext = name.substringAfterLast('.', "").lowercase()
                         val format = when {
-                            ext == "cbz" || mime == "application/vnd.comicbook+zip" || mime == "application/x-cbz" -> "CBZ"
-                            ext == "zip" || mime == "application/zip" -> "ZIP"
-                            ext == "pdf" || mime == "application/pdf" -> "PDF"
+                            ext in ALLOWED_COMIC_EXTENSIONS -> ext.uppercase()
+                            mime == "application/vnd.comicbook+zip" || mime == "application/x-cbz" -> "CBZ"
+                            mime == "application/vnd.comicbook-rar" || mime == "application/x-cbr" || mime == "application/x-rar-compressed" || mime == "application/vnd.rar" -> "CBR"
+                            mime == "application/x-cbt" || mime == "application/x-tar" -> "CBT"
+                            mime == "application/x-cb7" || mime == "application/x-7z-compressed" -> "CB7"
+                            mime == "application/x-cbs" -> "CBS"
+                            mime == "application/x-cba" -> "CBA"
+                            mime == "application/epub+zip" -> "EPUB"
+                            mime == "application/zip" -> "ZIP"
+                            mime == "application/pdf" -> "PDF"
                             else -> null
                         } ?: continue
 
@@ -741,6 +923,8 @@ suspend fun scanComicsFolders(
                                 matchedUrl = prev?.matchedUrl,
                                 matchedMilestoneId = prev?.matchedMilestoneId,
                                 metadataMatched = prev?.metadataMatched ?: false,
+                                savedZoom = prev?.savedZoom ?: 1f,
+                                bookmarkedPages = prev?.bookmarkedPages ?: emptySet(),
                             ),
                         )
                     }
@@ -763,6 +947,12 @@ internal fun comicTokenSet(s: String): Set<String> = s.lowercase()
 
 internal fun extractComicVolumeNumber(raw: String): Int? {
     val cleaned = raw.replace(Regex("\\b(19|20)\\d{2}\\b"), " ")
+    // Fandom wiki format: "<Series> Vol <seriesVol> <bookOrIssueNum>" -> return book/issue number, not seriesVol
+    val fandomVolNum = Regex("""\bvol\.?\s*\d+\s+#?0*(\d{1,4})\b""", RegexOption.IGNORE_CASE)
+        .find(cleaned)
+        ?.groupValues?.getOrNull(1)
+        ?.toIntOrNull()
+    if (fandomVolNum != null) return fandomVolNum
     val explicit = Regex("""\b(?:vol(?:ume)?|book|part|pt)\.?\s*#?\s*0*(\d{1,3})\b""", RegexOption.IGNORE_CASE)
         .find(cleaned)
         ?.groupValues?.getOrNull(1)
@@ -782,8 +972,32 @@ internal fun comicTokenOverlapCoverage(origTitle: String, candidateTitle: String
     return qTokens.intersect(cTokens).size.toFloat() / qTokens.size.toFloat()
 }
 
+private val STRUCTURAL_MATCH_TOKENS = setOf("vol", "volume", "issue", "annual", "tpb", "hc", "part", "pt", "book", "the", "a", "an")
+
+private fun stripVolIssueSuffix(raw: String): String = raw
+    .replace(Regex("""\bvol\.?\s*\d+(?:\s+#?\d+)?\b""", RegexOption.IGNORE_CASE), " ")
+    .replace(Regex("""#\s*\d+\b"""), " ")
+    .replace(Regex("""\b(19|20)\d{2}\b"""), " ")
+    .lowercase()
+    .replace(Regex("[^a-z0-9]+"), " ")
+    .trim()
+
+private fun extractIssueNumber(raw: String): Int? {
+    Regex("""\b0*(\d{1,4})\s*(?:\(\s*)?of\s*\d+\b""", RegexOption.IGNORE_CASE).find(raw)
+        ?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+    val cleaned = raw.replace(Regex("\\b(19|20)\\d{2}\\b"), " ")
+    Regex("""\bvol\.?\s*\d+\s+#?0*(\d{1,4})\b""", RegexOption.IGNORE_CASE).find(cleaned)
+        ?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+    Regex("""#\s*0*(\d{1,4})\b""").find(cleaned)
+        ?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+    return Regex("""\b0*(\d{1,4})\s*$""").find(cleaned.trim())
+        ?.groupValues?.getOrNull(1)?.toIntOrNull()
+}
+
 internal fun scoreComicDbMatch(origTitle: String, candidate: LookupItem): Int {
-    val qTokens = comicTokenSet(cleanComicFileName(origTitle))
+    val cleanOrig = cleanComicFileName(origTitle)
+    val coreQuery = buildComicLookupQuery(origTitle)
+    val qTokens = comicTokenSet(coreQuery)
     val cTokens = comicTokenSet(candidate.title)
     val overlap = qTokens.intersect(cTokens).size
     val coverage = if (qTokens.isNotEmpty()) overlap.toFloat() / qTokens.size.toFloat() else 0f
@@ -797,25 +1011,138 @@ internal fun scoreComicDbMatch(origTitle: String, candidate: LookupItem): Int {
         score += if (targetVol == candVol) 120 else -150
     } else if (targetVol != null) {
         score -= 30
+    } else {
+        val targetIssue = extractIssueNumber(origTitle)
+        val candIssue = extractIssueNumber(candidate.title)
+        if (targetIssue != null) {
+            when {
+                candIssue == targetIssue -> score += 80
+                candIssue != null -> score -= 60
+                else -> score -= 60 // Series overview page without issue number
+            }
+        }
     }
+
+    // Penalize extra unmatched content words (e.g. "again" in "Deadpool Kills the Marvel Universe Again")
+    val extraContentTokens = (cTokens - qTokens).count { tok ->
+        tok !in STRUCTURAL_MATCH_TOKENS && !tok.all(Char::isDigit)
+    }
+    score -= extraContentTokens * 35
+
     score += overlap * 12
-    val normQ = cleanComicFileName(origTitle).lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+    val normQ = cleanOrig.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
     val normC = candidate.title.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
     if (normQ.isNotEmpty() && normQ == normC) score += 60
+
+    val normQBase = stripVolIssueSuffix(coreQuery)
+    val normCBase = stripVolIssueSuffix(candidate.title)
+    if (normQBase.isNotEmpty() && normQBase == normCBase) score += 80
+
+    val targetYear = Regex("""\b(19\d\d|20\d\d)\b""").find(origTitle)?.groupValues?.getOrNull(1)
+    if (targetYear != null && (candidate.title.contains(targetYear) || candidate.extract.contains(targetYear))) {
+        score += 30
+    }
+
     if (!candidate.thumb.isNullOrBlank()) score += 8
     return score
 }
+
+private const val FP_GRID = 16
+
+internal fun computeCoverFingerprint(pixels: IntArray): FloatArray {
+    val vec = FloatArray(pixels.size * 3)
+    var sumSq = 0.0
+    for (i in pixels.indices) {
+        val px = pixels[i]
+        val r = ((px shr 16) and 0xFF) / 255f
+        val g = ((px shr 8) and 0xFF) / 255f
+        val b = (px and 0xFF) / 255f
+        vec[i * 3] = r
+        vec[i * 3 + 1] = g
+        vec[i * 3 + 2] = b
+        sumSq += (r * r + g * g + b * b).toDouble()
+    }
+    val norm = kotlin.math.sqrt(sumSq).toFloat()
+    if (norm > 1e-5f) {
+        for (i in vec.indices) vec[i] /= norm
+    }
+    return vec
+}
+
+internal fun coverSimilarity(a: FloatArray, b: FloatArray): Float {
+    if (a.size != b.size || a.isEmpty()) return 0f
+    var dot = 0f
+    for (i in a.indices) dot += a[i] * b[i]
+    return dot.coerceIn(0f, 1f)
+}
+
+private fun bitmapToFingerprint(bmp: Bitmap): FloatArray {
+    val scaled = Bitmap.createScaledBitmap(bmp, FP_GRID, FP_GRID, true)
+    return try {
+        val pixels = IntArray(FP_GRID * FP_GRID)
+        scaled.getPixels(pixels, 0, FP_GRID, 0, 0, FP_GRID, FP_GRID)
+        computeCoverFingerprint(pixels)
+    } finally {
+        if (scaled !== bmp) scaled.recycle()
+    }
+}
+
+private suspend fun extractLocalCoverFingerprint(context: Context, filePath: String): FloatArray? = withContext(Dispatchers.IO) {
+    runCatching {
+        val doc = if (filePath.startsWith("content://")) {
+            ComicDocument.open(context, Uri.parse(filePath)).getOrNull()
+        } else {
+            val file = resolveLocalFile(filePath).takeIf { it.exists() } ?: return@runCatching null
+            ComicDocument.open(file).getOrNull()
+        } ?: return@runCatching null
+        try {
+            val img = doc.loadThumbnail(0, maxDimPx = 160) ?: return@runCatching null
+            val arr = IntArray(img.width * img.height)
+            img.readPixels(arr)
+            val bmp = Bitmap.createBitmap(arr, img.width, img.height, Bitmap.Config.ARGB_8888)
+            try {
+                bitmapToFingerprint(bmp)
+            } finally {
+                bmp.recycle()
+            }
+        } finally {
+            doc.close()
+        }
+    }.getOrNull()
+}
+
+private fun fetchRemoteCoverFingerprint(url: String): FloatArray? = runCatching {
+    val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+        connectTimeout = 4_000
+        readTimeout = 4_000
+        setRequestProperty("User-Agent", "PanelComicApp/0.4 (Android)")
+    }
+    try {
+        if (conn.responseCode !in 200..299) return@runCatching null
+        val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+        val bmp = conn.inputStream.use { BitmapFactory.decodeStream(it, null, opts) } ?: return@runCatching null
+        try {
+            bitmapToFingerprint(bmp)
+        } finally {
+            bmp.recycle()
+        }
+    } finally {
+        conn.disconnect()
+    }
+}.getOrNull()
 
 private fun tokenSet(s: String): Set<String> = comicTokenSet(s)
 
 suspend fun recognizeComicMetadata(
     entry: ComicLibraryEntry,
     catalog: Catalog,
+    context: Context? = null,
 ): ComicLibraryEntry = withContext(Dispatchers.IO) {
     val orig = entry.originalFileName ?: entry.title
     val cleanTitle = cleanComicFileName(orig)
     val query = buildComicLookupQuery(orig)
     val targetVol = extractComicVolumeNumber(orig)
+    val targetIssue = extractIssueNumber(orig)
 
     // 1. Check local catalog milestones only for linking matchedMilestoneId (never overwrite title/cover with base64)
     val qTokens = tokenSet(query)
@@ -832,8 +1159,12 @@ suspend fun recognizeComicMetadata(
             ?.first
     } else null
 
-    // 2. Query Marvel Database API — preserve volume number first so Vol 1 != Vol 3
+    // 2. Query Marvel Database API — preserve volume/issue numbers so Vol 1 != Vol 3 and #1 != overview
+    val cleanQueryBase = stripVolIssueSuffix(query)
     val queriesToTry = buildList {
+        if (targetVol == null && targetIssue != null && cleanQueryBase.isNotBlank()) {
+            add("$cleanQueryBase Vol 1 $targetIssue")
+        }
         add(cleanTitle)
         if (targetVol != null && !query.contains(Regex("\\b$targetVol\\b"))) {
             add("$query Vol $targetVol")
@@ -852,22 +1183,45 @@ suspend fun recognizeComicMetadata(
             networkOk = true
             val list = attempt.getOrDefault(emptyList())
             list.forEach { item -> allCandidates.putIfAbsent(item.url.ifBlank { item.title }, item) }
-            val hasStrongHit = list.any { scoreComicDbMatch(orig, it) > 100 }
+            val hasStrongHit = list.any { scoreComicDbMatch(orig, it) > 130 }
             if (hasStrongHit) break
         }
     }
 
-    val bestDb = allCandidates.values
+    val scored = allCandidates.values
         .map { it to scoreComicDbMatch(orig, it) }
         .filter { (_, score) -> score > 0 }
-        .maxByOrNull { (_, score) -> score }
-        ?.first
+        .sortedByDescending { (_, score) -> score }
+
+    val localFp = if (context != null && scored.size > 1) {
+        extractLocalCoverFingerprint(context, entry.filePath)
+    } else null
+
+    val bestDb = if (localFp != null) {
+        val topCheck = scored.take(4)
+        val rest = scored.drop(4)
+        val rescored = topCheck.map { (item, baseScore) ->
+            val remoteThumb = item.thumb?.takeIf { it.startsWith("http", ignoreCase = true) }
+            val visualBoost = if (remoteThumb != null) {
+                val remoteFp = fetchRemoteCoverFingerprint(remoteThumb)
+                if (remoteFp != null) {
+                    val sim = coverSimilarity(localFp, remoteFp)
+                    ((sim - 0.55f) * 120f).toInt().coerceIn(-20, 65)
+                } else 0
+            } else 0
+            item to (baseScore + visualBoost)
+        } + rest
+        rescored.maxByOrNull { (_, s) -> s }?.first
+    } else {
+        scored.firstOrNull()?.first
+    }
 
     val safeCover = entry.coverUrl?.takeIf { it.startsWith("http", ignoreCase = true) }
     val dbCover = bestDb?.thumb?.takeIf { it.startsWith("http", ignoreCase = true) }
 
     if (bestDb != null) {
-        val chosenTitle = if (bestDb.title.length >= cleanTitle.length * 0.8f) bestDb.title else cleanTitle
+        val rawChosen = if (bestDb.title.length >= cleanTitle.length * 0.8f) bestDb.title else cleanTitle
+        val chosenTitle = formatComicDisplayTitle(rawChosen)
         entry.copy(
             title = chosenTitle,
             originalFileName = orig,
@@ -907,11 +1261,14 @@ fun ComicReaderScreen(
     onReaderPrefsChanged: (ReaderMode, ReaderFit, ReaderBg) -> Unit = { _, _, _ -> },
     onProgressUpdate: (currentPage: Int, totalPages: Int) -> Unit,
     onZoomPersist: (Float) -> Unit = {},
+    onTogglePageBookmark: (Int) -> Unit = {},
     onMarkFinished: () -> Unit = {},
+    onConvertedUri: ((Uri) -> Unit)? = null,
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
     val view = LocalView.current
+    val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
     var doc by remember(entry.filePath) { mutableStateOf<ComicDocument?>(null) }
@@ -1009,7 +1366,7 @@ fun ComicReaderScreen(
                 if (entry.filePath.startsWith("content://")) {
                     ComicDocument.open(context, Uri.parse(entry.filePath), entry.format).getOrThrow()
                 } else {
-                    val file = File(entry.filePath)
+                    val file = resolveLocalFile(entry.filePath)
                     if (!file.exists()) error("File missing: ${entry.title}")
                     ComicDocument.open(file).getOrThrow()
                 }
@@ -1040,6 +1397,10 @@ fun ComicReaderScreen(
             .background(bg.color),
     ) {
         if (loadError != null) {
+            var converting by remember(entry.filePath) { mutableStateOf(false) }
+            var convertErr by remember(entry.filePath) { mutableStateOf<String?>(null) }
+            val canConvert = onConvertedUri != null &&
+                entry.format.lowercase() in setOf("cbr", "rar", "cb7", "7z", "cbt", "tar", "pdf")
             Column(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -1048,7 +1409,31 @@ fun ComicReaderScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text("Could not open comic", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 19.sp)
-                Text(loadError!!, color = Color(0xFFB4B4C0), fontSize = 13.sp)
+                Text(convertErr ?: loadError!!, color = Color(0xFFB4B4C0), fontSize = 13.sp)
+                if (canConvert) {
+                    Button(
+                        enabled = !converting,
+                        onClick = {
+                            converting = true
+                            convertErr = null
+                            scope.launch {
+                                val res = convertComicToCbz(
+                                    context,
+                                    entry.filePath,
+                                    ProgressStore(context).loadDownloadFolder()?.uri,
+                                )
+                                converting = false
+                                val converted = res.getOrNull()
+                                if (converted != null) {
+                                    onConvertedUri(Uri.parse(converted.uri))
+                                } else {
+                                    convertErr = res.exceptionOrNull()?.message ?: "Conversion failed"
+                                }
+                            }
+                        },
+                        shape = CircleShape,
+                    ) { Text(if (converting) "Converting…" else "Convert to CBZ") }
+                }
                 Button(onClick = onClose, shape = CircleShape) { Text("Back to Library") }
             }
         } else if (loadedDoc == null) {
@@ -1180,11 +1565,11 @@ fun ComicReaderScreen(
                                     } else {
                                         val w = size.width.coerceAtLeast(1)
                                         when {
-                                            pos.x < w / 3f -> {
+                                            pos.x < w * EDGE_TAP_FRACTION -> {
                                                 val prev = (spreadIdx - 1).coerceAtLeast(0)
                                                 scope.launch { doublePager.animateScrollToPage(prev) }
                                             }
-                                            pos.x > w * 2f / 3f -> {
+                                            pos.x > w * (1f - EDGE_TAP_FRACTION) -> {
                                                 if (spreadIdx + 1 >= pairCount) showCompletion = true
                                                 else scope.launch { doublePager.animateScrollToPage(spreadIdx + 1) }
                                             }
@@ -1442,6 +1827,26 @@ fun ComicReaderScreen(
                                 fontSize = 10.sp,
                                 color = Color(0xFFBDBBC9),
                             )
+                        }
+                        val isPageBookmarked = currentPage in entry.bookmarkedPages
+                        Surface(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                hudInteractionNonce++
+                                onTogglePageBookmark(currentPage)
+                            },
+                            shape = CircleShape,
+                            color = if (isPageBookmarked) MaterialTheme.colorScheme.primaryContainer else Color(0x22FFFFFF),
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isPageBookmarked) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                    contentDescription = if (isPageBookmarked) "Remove page bookmark" else "Bookmark page",
+                                    tint = if (isPageBookmarked) MaterialTheme.colorScheme.onPrimaryContainer else Color.White,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
                         }
                         Surface(
                             onClick = { showSettings = true },
@@ -1748,6 +2153,15 @@ fun ComicReaderScreen(
             }
 
             if (showPageGrid) {
+                var showBookmarkedOnly by remember { mutableStateOf(false) }
+                if (entry.bookmarkedPages.isEmpty() && showBookmarkedOnly) showBookmarkedOnly = false
+                val pageIndices = remember(total, entry.bookmarkedPages, showBookmarkedOnly) {
+                    if (showBookmarkedOnly && entry.bookmarkedPages.isNotEmpty()) {
+                        entry.bookmarkedPages.filter { it in 0 until total }.sorted()
+                    } else {
+                        (0 until total).toList()
+                    }
+                }
                 ModalBottomSheet(
                     onDismissRequest = { showPageGrid = false },
                     containerColor = MaterialTheme.colorScheme.surface,
@@ -1767,6 +2181,22 @@ fun ComicReaderScreen(
                             Text("Jump to Page", style = MaterialTheme.typography.headlineSmall)
                             Text("${currentPage + 1} / $total", fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                         }
+                        if (entry.bookmarkedPages.isNotEmpty()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(
+                                    selected = !showBookmarkedOnly,
+                                    onClick = { showBookmarkedOnly = false },
+                                    shape = CircleShape,
+                                    label = { Text("All ($total)", fontSize = 12.sp) },
+                                )
+                                FilterChip(
+                                    selected = showBookmarkedOnly,
+                                    onClick = { showBookmarkedOnly = true },
+                                    shape = CircleShape,
+                                    label = { Text("Bookmarked (${entry.bookmarkedPages.size})", fontSize = 12.sp) },
+                                )
+                            }
+                        }
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(3),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1774,8 +2204,9 @@ fun ComicReaderScreen(
                             contentPadding = PaddingValues(bottom = 12.dp),
                             modifier = Modifier.height(420.dp),
                         ) {
-                            items((0 until total).toList(), key = { it }) { idx ->
+                            items(pageIndices, key = { it }) { idx ->
                                 val isCur = idx == currentPage
+                                val isBookmarked = idx in entry.bookmarkedPages
                                 var thumb by remember(loadedDoc, idx) { mutableStateOf<ImageBitmap?>(null) }
                                 LaunchedEffect(loadedDoc, idx) {
                                     thumb = loadedDoc.loadThumbnail(idx, maxDimPx = 280)
@@ -1805,6 +2236,24 @@ fun ComicReaderScreen(
                                         } else {
                                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                                 Text("${idx + 1}", fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                        if (isBookmarked) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(6.dp)
+                                                    .size(18.dp)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.primary),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.Bookmark,
+                                                    contentDescription = "Bookmarked",
+                                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                                    modifier = Modifier.size(11.dp),
+                                                )
                                             }
                                         }
                                         Surface(
@@ -2112,8 +2561,8 @@ private fun ZoomableComicPage(
                         } else {
                             val w = latestBoxSize.width.coerceAtLeast(1)
                             val zone = when {
-                                pos.x < w / 3f -> -1
-                                pos.x > w * 2f / 3f -> 1
+                                pos.x < w * EDGE_TAP_FRACTION -> -1
+                                pos.x > w * (1f - EDGE_TAP_FRACTION) -> 1
                                 else -> 0
                             }
                             latestOnTapZone(zone)

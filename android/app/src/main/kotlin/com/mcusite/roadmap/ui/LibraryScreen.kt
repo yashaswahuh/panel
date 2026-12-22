@@ -36,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -47,8 +48,9 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Sort
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -90,6 +92,8 @@ import com.mcusite.roadmap.CustomListItem
 import com.mcusite.roadmap.CustomReadingList
 import com.mcusite.roadmap.LibraryFolder
 import com.mcusite.roadmap.Milestone
+import com.mcusite.roadmap.formatComicDisplayTitle
+import com.mcusite.roadmap.isNeedsConversionFormat
 import com.mcusite.roadmap.loadLocalCoverThumbnail
 import com.mcusite.roadmap.ui.theme.MonoFontFamily
 import com.mcusite.roadmap.ui.theme.PanelMotion
@@ -112,6 +116,7 @@ fun LibraryScreen(
     onImportAndOpen: (Uri) -> Unit,
     onOpenEntryDetails: (ComicLibraryEntry) -> Unit,
     onReadNow: (ComicLibraryEntry) -> Unit,
+    onConvertEntry: (ComicLibraryEntry) -> Unit = {},
     onRemoveEntry: (ComicLibraryEntry) -> Unit,
     onRemoveEntries: (Set<String>) -> Unit = {},
     onMarkEntriesFinished: (Set<String>, Boolean) -> Unit = { _, _ -> },
@@ -131,6 +136,7 @@ fun LibraryScreen(
     var expandedListId by remember { mutableStateOf<String?>(null) }
     var addComicTarget by remember { mutableStateOf<ComicLibraryEntry?>(null) }
     var addBulkListTargets by remember { mutableStateOf<List<ComicLibraryEntry>?>(null) }
+    var deleteListTarget by remember { mutableStateOf<CustomReadingList?>(null) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var comicSearch by remember { mutableStateOf("") }
     var comicStatus by remember { mutableStateOf("all") } // all | reading | unread | finished
@@ -439,7 +445,7 @@ fun LibraryScreen(
                                 modifier = Modifier.size(44.dp),
                             ) {
                                 Icon(
-                                    Icons.Filled.Sort,
+                                    Icons.AutoMirrored.Filled.Sort,
                                     contentDescription = "Sort comics",
                                     tint = if (sortMode != "recent") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -509,6 +515,7 @@ fun LibraryScreen(
                                     }
                                 },
                                 onReadNow = { onReadNow(entry) },
+                                onConvert = { onConvertEntry(entry) },
                                 onLongClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     selectedIds = if (entry.id in selectedIds) selectedIds - entry.id else selectedIds + entry.id
@@ -539,6 +546,7 @@ fun LibraryScreen(
                             selectedIds = if (entry.id in selectedIds) selectedIds - entry.id else selectedIds + entry.id
                         },
                         onReadNow = { onReadNow(entry) },
+                        onConvert = { onConvertEntry(entry) },
                         onAddToList = { addComicTarget = entry },
                         onRemove = { onRemoveEntry(entry) },
                     )
@@ -591,7 +599,7 @@ fun LibraryScreen(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                IconButton(onClick = { onUpdateCustomLists(customLists.filterNot { it.id == list.id }) }) {
+                                IconButton(onClick = { deleteListTarget = list }) {
                                     Icon(Icons.Filled.Delete, contentDescription = "Delete list", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                                 }
                                 Icon(
@@ -760,6 +768,29 @@ fun LibraryScreen(
                         }
                     }
                 }
+                if (folders.isNotEmpty()) {
+                    Surface(
+                        onClick = {
+                            showAddSheet = false
+                            onRefreshFolders()
+                        },
+                        color = Color.Transparent,
+                        shape = PanelShapes.card,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = PanelSpacing.touchTarget),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(PanelSpacing.md),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(PanelSpacing.md),
+                        ) {
+                            Icon(Icons.Filled.Refresh, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Column {
+                                Text("Rescan folders", style = MaterialTheme.typography.bodyLarge)
+                                Text("Check ${folders.size} linked folder(s) for new comics", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -838,6 +869,30 @@ fun LibraryScreen(
                 }
             },
             confirmButton = { TextButton(onClick = { addBulkListTargets = null }) { Text("Close") } },
+        )
+    }
+
+    deleteListTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteListTarget = null },
+            title = { Text("Delete reading list?", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Text(
+                    "\"${target.name}\" and its ${target.items.size} item(s) will be removed. Your local comic files won't be deleted.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateCustomLists(customLists.filterNot { it.id == target.id })
+                        deleteListTarget = null
+                    },
+                    shape = PanelShapes.chip,
+                ) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { deleteListTarget = null }) { Text("Cancel") } },
         )
     }
 }
@@ -921,6 +976,7 @@ private fun LibraryGridItem(
     selectionMode: Boolean,
     onClick: () -> Unit,
     onReadNow: () -> Unit,
+    onConvert: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1014,8 +1070,9 @@ private fun LibraryGridItem(
             overflow = TextOverflow.Ellipsis,
         )
         if (!selectionMode) {
+            val needsConvert = isNeedsConversionFormat(entry.format)
             Surface(
-                onClick = onReadNow,
+                onClick = if (needsConvert) onConvert else onReadNow,
                 shape = PanelShapes.chip,
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -1028,14 +1085,18 @@ private fun LibraryGridItem(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
-                        Icons.Filled.PlayArrow,
+                        if (needsConvert) Icons.Filled.Sync else Icons.Filled.PlayArrow,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(14.dp),
                     )
                     Spacer(Modifier.width(3.dp))
                     Text(
-                        text = if (entry.currentPage > 0 && !isFinished) "Resume" else "Read",
+                        text = when {
+                            needsConvert -> "Convert"
+                            entry.currentPage > 0 && !isFinished -> "Resume"
+                            else -> "Read"
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -1055,6 +1116,7 @@ private fun LibraryListRow(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onReadNow: () -> Unit,
+    onConvert: () -> Unit,
     onAddToList: () -> Unit,
     onRemove: () -> Unit,
 ) {
@@ -1103,15 +1165,23 @@ private fun LibraryListRow(
                 IconButton(onClick = onAddToList, modifier = Modifier.size(40.dp)) {
                     Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = "Add to list", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                 }
+                val needsConvert = isNeedsConversionFormat(entry.format)
                 Button(
-                    onClick = onReadNow,
+                    onClick = if (needsConvert) onConvert else onReadNow,
                     shape = PanelShapes.chip,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                     modifier = Modifier.height(32.dp),
                 ) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Icon(if (needsConvert) Icons.Filled.Sync else Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(3.dp))
-                    Text(if (entry.currentPage > 0) "Resume" else "Read", fontSize = 11.sp)
+                    Text(
+                        when {
+                            needsConvert -> "Convert"
+                            entry.currentPage > 0 -> "Resume"
+                            else -> "Read"
+                        },
+                        fontSize = 11.sp,
+                    )
                 }
             }
         }

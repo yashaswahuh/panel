@@ -817,21 +817,20 @@ private fun TimelineStopRow(
     val coverBitmap = remember(item.id) { decodeBase64Cover(item.id, item.cover) }
     val fallbackUrl = rememberMilestoneFallbackCover(item.id, item.wiki.ifBlank { item.title }, coverBitmap != null)
 
-    val dismissState = rememberSwipeToDismissBoxState(
-        confirmValueChange = { value ->
-            when (value) {
-                SwipeToDismissBoxValue.StartToEnd -> {
-                    onSwipeRead()
-                    false
-                }
-                SwipeToDismissBoxValue.EndToStart -> {
-                    onSwipeSave()
-                    false
-                }
-                else -> false
+    val dismissState = rememberSwipeToDismissBoxState()
+    LaunchedEffect(dismissState.currentValue) {
+        when (dismissState.currentValue) {
+            SwipeToDismissBoxValue.StartToEnd -> {
+                onSwipeRead()
+                dismissState.snapTo(SwipeToDismissBoxValue.Settled)
             }
-        },
-    )
+            SwipeToDismissBoxValue.EndToStart -> {
+                onSwipeSave()
+                dismissState.snapTo(SwipeToDismissBoxValue.Settled)
+            }
+            SwipeToDismissBoxValue.Settled -> {}
+        }
+    }
 
     SwipeToDismissBox(
         state = dismissState,

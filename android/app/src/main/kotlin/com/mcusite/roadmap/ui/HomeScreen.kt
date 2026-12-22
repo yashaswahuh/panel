@@ -22,7 +22,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -92,6 +94,7 @@ fun HomeScreen(
     onNavigateLibrary: () -> Unit = {},
     onOpenReleaseDetail: (ReleaseItem) -> Unit = {},
     onSearchPublisher: (ComicPublisher) -> Unit = {},
+    readingStreak: Int = 0,
 ) {
     val greeting = remember {
         val hr = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
@@ -163,13 +166,46 @@ fun HomeScreen(
         // 1. Small 1-line greeting + Continue Reading Hero
         item(key = "home_continue_section") {
             Column(verticalArrangement = Arrangement.spacedBy(PanelSpacing.md)) {
-                Text(
-                    text = "$greeting, ${profile.displayName}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "$greeting, ${profile.displayName}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (readingStreak >= 1) {
+                        Surface(
+                            shape = PanelShapes.chip,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.LocalFireDepartment,
+                                    contentDescription = "$readingStreak day reading streak",
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Text(
+                                    text = "${readingStreak}d",
+                                    fontFamily = MonoFontFamily,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            }
+                        }
+                    }
+                }
 
                 if (continueItems.isNotEmpty()) {
                     PanelSectionHeader(
