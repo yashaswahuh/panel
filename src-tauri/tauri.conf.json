@@ -1,0 +1,65 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Panel",
+  "version": "0.3.0",
+  "identifier": "com.yashaswahuh.panel",
+  "build": {
+    "beforeBuildCommand": "npm run build:web",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Panel",
+        "width": 1280,
+        "height": 820,
+        "minWidth": 760,
+        "minHeight": 540,
+        "resizable": true,
+        "theme": "Dark"
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["msi"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "fileAssociations": [
+      {
+        "ext": ["cbz"],
+        "name": "CBZ Comic Book Archive",
+        "description": "CBZ Comic Book Archive",
+        "mimeType": "application/vnd.comicbook+zip"
+      },
+      {
+        "ext": ["cbr"],
+        "name": "CBR Comic Book Archive",
+        "description": "CBR Comic Book Archive",
+        "mimeType": "application/vnd.comicbook-rar"
+      },
+      {
+        "ext": ["zip"],
+        "name": "ZIP Comic Archive",
+        "description": "ZIP Comic Archive",
+        "mimeType": "application/zip"
+      },
+      {
+        "ext": ["pdf"],
+        "name": "PDF Comic Document",
+        "description": "PDF Comic Document",
+        "mimeType": "application/pdf"
+      }
+    ]
+  }
+}

@@ -972,6 +972,9 @@ function applyThemeMode(mode) {
   getThemePalette(useLight ? 'light' : 'dark', { amoled: amoledDark, accent: accentTheme });
   store.setTheme({ themeMode, amoled: amoledDark, accent: accentTheme });
   syncThemeControls();
+  if (typeof window !== 'undefined' && window.__TAURI_INTERNALS__ && window.__TAURI__?.core?.invoke) {
+    window.__TAURI__.core.invoke('set_window_theme', { theme: themeMode }).catch(() => {});
+  }
 }
 
 function renderHeaderAvatar() {
@@ -1161,7 +1164,14 @@ function renderHome() {
       const goLib = document.getElementById('btn-home-go-library');
       if (goLib) goLib.addEventListener('click', () => switchTab('reader'));
       continueSlot.querySelectorAll('[data-home-resume]').forEach((btn) => {
-        btn.addEventListener('click', () => switchTab('reader'));
+        btn.addEventListener('click', () => {
+          const id = btn.getAttribute('data-home-resume');
+          if (id && window.PanelReader && typeof window.PanelReader.openComicById === 'function') {
+            window.PanelReader.openComicById(id);
+          } else {
+            switchTab('reader');
+          }
+        });
       });
     }
   }
@@ -1598,6 +1608,7 @@ function closeAllModals() {
   closeModal('wiki-modal');
   closeModal('quiz-modal');
   closeModal('source-help-modal');
+  closeModal('command-palette-modal');
 }
 
 function setModalBackdrop(imageUrl) {
@@ -3351,6 +3362,13 @@ document.getElementById('wiki-modal')?.addEventListener('click', (e) => {
 });
 
 document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    const pal = document.getElementById('command-palette-modal');
+    if (pal && !pal.classList.contains('hidden')) closeModal('command-palette-modal');
+    else openCommandPalette();
+    return;
+  }
   if (e.key === 'Escape') {
     closeAllModals();
     return;
@@ -3503,6 +3521,267 @@ if (window.PanelReader) {
 }
 
 if (!userProfile.onboardingCompleted) openOnboarding();
+
+// --- Command Palette (Ctrl+K / Cmd+K) ---
+let paletteItems = [];
+let paletteSelectedIdx = 0;
+
+function buildCommandPaletteItems(query) {
+  const q = String(query || '').trim().toLowerCase();
+  const baseActions = [
+    { label: 'Go to Home', meta: '1', run: () => switchTab('home') },
+    { label: 'Go to Releases', meta: '2', run: () => switchTab('releases') },
+    { label: 'Go to Search', meta: '3', run: () => switchTab('live') },
+    { label: 'Go to Guide', meta: '4', run: () => switchTab('roadmap') },
+    { label: 'Go to Library', meta: '5', run: () => switchTab('reader') },
+    { label: 'Go to Settings', meta: 'Settings', run: () => { state.settingsPage = 'hub'; switchTab('settings'); } },
+    { label: 'Open Comic File (.cbz, .cbr, .zip, .pdf)', meta: 'File', run: () => document.getElementById('reader-file-input')?.click() },
+    { label: 'Add Comics Folder', meta: 'Folder', run: () => document.getElementById('reader-folder-input')?.click() },
+    { label: 'Rescan Library', meta: 'Library', run: () => runDesktopAction('rescan-library') },
+    { label: 'Theme: Dark Mode', meta: 'Theme', run: () => { applyThemeMode('dark'); showToast('Theme: Dark'); } },
+    { label: 'Theme: Light Mode', meta: 'Theme', run: () => { applyThemeMode('light'); showToast('Theme: Light'); } },
+    { label: 'Theme: System Default', meta: 'Theme', run: () => { applyThemeMode('system'); showToast('Theme: System'); } },
+    { label: 'Manage Library & Storage', meta: 'Settings', run: () => { state.settingsPage = 'storage'; switchTab('settings'); } },
+    { label: 'Export / Import Sync JSON', meta: 'Sync', run: () => { state.settingsPage = 'data'; switchTab('settings'); } },
+  ];
+
+  const recentComics = store.getReaderHistory().slice(0, 8).map((h) => ({
+    label: `Resume: ${h.title}`,
+    meta: h.format || 'Comic',
+    run: () => {
+      if (window.PanelReader && typeof window.PanelReader.openComicById === 'function') {
+        window.PanelReader.openComicById(h.id);
+      } else {
+        switchTab('reader');
+      }
+    },
+  }));
+
+  const milestones = ROADMAP.map((m) => ({
+    label: `${m.title} (${m.year})`,
+    meta: 'Guide',
+    run: () => openWikiModal(m),
+  }));
+
+  const all = [...baseActions, ...recentComics, ...milestones];
+  if (!q) return all.slice(0, 14);
+  return all.filter((it) => it.label.toLowerCase().includes(q) || it.meta.toLowerCase().includes(q)).slice(0, 18);
+}
+
+function renderCommandPaletteList() {
+  const input = document.getElementById('palette-input');
+  const listEl = document.getElementById('palette-results');
+  if (!input || !listEl) return;
+
+  paletteItems = buildCommandPaletteItems(input.value);
+  paletteSelectedIdx = Math.max(0, Math.min(paletteSelectedIdx, Math.max(0, paletteItems.length - 1)));
+
+  if (!paletteItems.length) {
+    listEl.innerHTML = '<div style="padding:18px;text-align:center;color:var(--panel-text-muted);font-size:13px;">No matching commands, comics, or milestones.</div>';
+    return;
+  }
+
+  listEl.innerHTML = paletteItems.map((it, idx) => `
+    <button type="button" role="option" aria-selected="${idx === paletteSelectedIdx}" class="palette-item ${idx === paletteSelectedIdx ? 'is-selected' : ''}" data-pal-idx="${idx}">
+      <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(it.label)}</span>
+      <span class="palette-item-meta">${escapeHtml(it.meta)}</span>
+    </button>
+  `).join('');
+
+  listEl.querySelectorAll('[data-pal-idx]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = parseInt(btn.getAttribute('data-pal-idx'), 10);
+      const item = paletteItems[idx];
+      closeModal('command-palette-modal');
+      if (item) item.run();
+    });
+  });
+}
+
+function openCommandPalette() {
+  const input = document.getElementById('palette-input');
+  paletteSelectedIdx = 0;
+  openModal('command-palette-modal');
+  if (input) {
+    input.value = '';
+    renderCommandPaletteList();
+    requestAnimationFrame(() => input.focus());
+  }
+}
+
+document.getElementById('command-palette-modal')?.addEventListener('click', (e) => {
+  if (e.target.id === 'command-palette-modal') closeModal('command-palette-modal');
+});
+document.getElementById('palette-input')?.addEventListener('input', () => {
+  paletteSelectedIdx = 0;
+  renderCommandPaletteList();
+});
+document.getElementById('palette-input')?.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    if (paletteItems.length) {
+      paletteSelectedIdx = (paletteSelectedIdx + 1) % paletteItems.length;
+      renderCommandPaletteList();
+      document.querySelector('#palette-results .palette-item.is-selected')?.scrollIntoView({ block: 'nearest' });
+    }
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (paletteItems.length) {
+      paletteSelectedIdx = (paletteSelectedIdx - 1 + paletteItems.length) % paletteItems.length;
+      renderCommandPaletteList();
+      document.querySelector('#palette-results .palette-item.is-selected')?.scrollIntoView({ block: 'nearest' });
+    }
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    const item = paletteItems[paletteSelectedIdx];
+    closeModal('command-palette-modal');
+    if (item) item.run();
+  }
+});
+
+// --- Desktop / Tauri Bridge (no-op on Web) ---
+function runDesktopAction(actionId) {
+  switch (actionId) {
+    case 'open-comic':
+      document.getElementById('reader-file-input')?.click();
+      break;
+    case 'add-folder':
+      document.getElementById('reader-folder-input')?.click();
+      break;
+    case 'command-palette':
+      openCommandPalette();
+      break;
+    case 'toggle-fullscreen':
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.().catch(() => {});
+      } else {
+        document.exitFullscreen?.().catch(() => {});
+      }
+      break;
+    case 'toggle-sidebar':
+      document.querySelector('.app-shell')?.classList.toggle('is-sidebar-collapsed');
+      break;
+    case 'rescan-library':
+      if (window.PanelDesktop && typeof window.PanelDesktop.rescanAll === 'function') {
+        window.PanelDesktop.rescanAll();
+      } else {
+        switchTab('reader');
+        showToast('Use Settings → Library & Storage to pick or refresh your comics folder.');
+      }
+      break;
+    case 'find-duplicates': {
+      if (window.PanelDesktop && typeof window.PanelDesktop.findDuplicates === 'function') {
+        window.PanelDesktop.findDuplicates();
+        break;
+      }
+      const counts = new Map();
+      for (const h of store.getReaderHistory()) {
+        const key = PanelCore.cleanComicFileName(h.title || '').toLowerCase();
+        if (key) counts.set(key, (counts.get(key) || 0) + 1);
+      }
+      const dupes = Array.from(counts.values()).filter((c) => c > 1).length;
+      showToast(dupes ? `Found ${dupes} potential duplicate title(s) in Library.` : 'No duplicate comics found.');
+      break;
+    }
+    case 'manage-folders':
+      state.settingsPage = 'storage';
+      switchTab('settings');
+      break;
+    case 'export-sync':
+      state.settingsPage = 'data';
+      switchTab('settings');
+      break;
+    case 'reader-prev':
+      document.getElementById('btn-reader-prev')?.click();
+      break;
+    case 'reader-next':
+      document.getElementById('btn-reader-next')?.click();
+      break;
+    case 'reader-mode': {
+      const sel = document.getElementById('reader-mode-select');
+      if (sel) {
+        sel.selectedIndex = (sel.selectedIndex + 1) % sel.options.length;
+        sel.dispatchEvent(new Event('change'));
+      }
+      break;
+    }
+    case 'reader-info': {
+      const docTitle = document.getElementById('reader-doc-title')?.textContent || '';
+      const match = docTitle ? PanelCore.matchAgainstCatalog(docTitle, MARVEL_CATALOG) : null;
+      if (match && match.item) openWikiModal(match.item);
+      else document.getElementById('btn-reader-thumbs')?.click();
+      break;
+    }
+    case 'shortcuts':
+      state.settingsPage = 'reading';
+      switchTab('settings');
+      break;
+    case 'about':
+      showToast('Panel Desktop v0.3.0 · Comic Home, Guides & Reader');
+      break;
+    default:
+      break;
+  }
+}
+
+async function openLocalComicPath(filePath) {
+  if (!filePath || typeof filePath !== 'string') return;
+  if (!PanelCore.isAllowedComicFile(filePath)) {
+    showToast('Rejected unsupported file type. Only .cbz, .cbr, .zip, and .pdf are allowed.', 'warning');
+    return;
+  }
+  const invoke = window.__TAURI__?.core?.invoke;
+  if (!invoke) return;
+  try {
+    const bytes = await invoke('read_comic_file_bytes', { path: filePath });
+    const uint8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    const fileName = filePath.split(/[/\\]/).pop() || 'comic.cbz';
+    const ext = (fileName.split('.').pop() || '').toLowerCase();
+    const mime = ext === 'pdf'
+      ? 'application/pdf'
+      : (ext === 'cbr'
+        ? 'application/vnd.comicbook-rar'
+        : (ext === 'zip' ? 'application/zip' : 'application/vnd.comicbook+zip'));
+    const file = new File([uint8], fileName, { type: mime });
+    if (window.PanelReader && typeof window.PanelReader.handleFiles === 'function') {
+      await window.PanelReader.handleFiles([file]);
+    }
+  } catch (err) {
+    showToast(err?.message || String(err) || 'Could not open local comic file.', 'warning');
+  }
+}
+
+if (typeof window !== 'undefined' && window.__TAURI_INTERNALS__) {
+  document.body.classList.add('is-desktop');
+  const meta = document.createElement('meta');
+  meta.name = 'panel-platform';
+  meta.content = 'desktop';
+  document.head?.appendChild(meta);
+
+  const tauriCore = window.__TAURI__?.core;
+  const tauriEvent = window.__TAURI__?.event;
+
+  if (tauriCore?.invoke) {
+    tauriCore.invoke('set_window_theme', { theme: themeMode }).catch(() => {});
+    tauriCore.invoke('take_launch_files')
+      .then((paths) => {
+        if (Array.isArray(paths)) {
+          paths.forEach((p) => openLocalComicPath(p));
+        }
+      })
+      .catch(() => {});
+  }
+
+  if (tauriEvent?.listen) {
+    tauriEvent.listen('panel://menu-action', (ev) => {
+      if (ev && typeof ev.payload === 'string') runDesktopAction(ev.payload);
+    }).catch(() => {});
+
+    tauriEvent.listen('panel://open-file', (ev) => {
+      if (ev && typeof ev.payload === 'string') openLocalComicPath(ev.payload);
+    }).catch(() => {});
+  }
+}
 
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol) && !window.__TAURI_INTERNALS__) {
   window.addEventListener('load', () => {

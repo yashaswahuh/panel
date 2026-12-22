@@ -1866,3 +1866,46 @@ html[data-motion="reduced"] *::after {
   to { opacity: 1; transform: translateY(0); }
 }
 .is-view-enter { animation: viewFadeIn var(--panel-motion-default) var(--panel-motion-ease) both; }
+
+/* Desktop Sidebar Toggle & Command Palette */
+.app-shell.is-sidebar-collapsed .app-sidebar { display: none; }
+.palette-backdrop { align-items: flex-start; padding-top: min(14vh, 96px); }
+.palette-dialog {
+  max-width: 540px; padding: 0; overflow: hidden;
+  border-radius: var(--panel-radius-sheet);
+  border: 1px solid var(--panel-outline);
+  background: var(--panel-surface);
+}
+.palette-search-row {
+  position: relative; display: flex; align-items: center;
+  padding: 4px var(--panel-space-md);
+  border-bottom: 1px solid var(--panel-outline-subtle);
+}
+.palette-input {
+  flex: 1; min-width: 0; height: 46px; padding: 0 12px 0 32px;
+  background: transparent; border: 0; color: var(--panel-text-primary);
+  font-size: var(--panel-text-body); outline: none;
+}
+.palette-kbd {
+  font-family: var(--panel-font-mono); font-size: var(--panel-text-mono);
+  padding: 2px 6px; border-radius: 6px;
+  background: var(--panel-surface-raised); color: var(--panel-text-muted);
+}
+.palette-results {
+  max-height: min(60vh, 420px); overflow-y: auto; padding: var(--panel-space-sm);
+  display: flex; flex-direction: column; gap: 2px;
+}
+.palette-item {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--panel-space-md);
+  width: 100%; padding: 10px 12px; border: 0; border-radius: var(--panel-radius-thumb);
+  background: transparent; color: var(--panel-text-primary); text-align: left; cursor: pointer;
+  font-size: var(--panel-text-body); font-weight: var(--panel-weight-semibold);
+}
+.palette-item:hover, .palette-item.is-selected {
+  background: var(--panel-accent-soft); color: var(--panel-accent-on-soft);
+}
+.palette-item-meta {
+  font-family: var(--panel-font-mono); font-size: var(--panel-text-mono);
+  color: var(--panel-text-muted); flex-shrink: 0;
+}
+.palette-item.is-selected .palette-item-meta { color: var(--panel-accent-on-soft); opacity: 0.85; }
