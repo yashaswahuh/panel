@@ -2767,6 +2767,9 @@ function openSettingsPage(pageId) {
     readSub.textContent = `Text ${pct}${a11y.highContrast ? ' · High contrast' : ''}`;
   }
   renderStorageSettings();
+  if (window.PanelDesktop && typeof window.PanelDesktop.syncDesktopCacheSettings === 'function' && state.settingsPage === 'storage') {
+    window.PanelDesktop.syncDesktopCacheSettings();
+  }
 }
 
 function renderSettings() {
@@ -3646,7 +3649,11 @@ function runDesktopAction(actionId) {
       document.getElementById('reader-file-input')?.click();
       break;
     case 'add-folder':
-      document.getElementById('reader-folder-input')?.click();
+      if (window.PanelDesktop && typeof window.PanelDesktop.addFolder === 'function') {
+        window.PanelDesktop.addFolder();
+      } else {
+        document.getElementById('reader-folder-input')?.click();
+      }
       break;
     case 'command-palette':
       openCommandPalette();
@@ -3781,6 +3788,14 @@ if (typeof window !== 'undefined' && window.__TAURI_INTERNALS__) {
       if (ev && typeof ev.payload === 'string') openLocalComicPath(ev.payload);
     }).catch(() => {});
   }
+
+  import('./desktop-library.js')
+    .then((mod) => {
+      if (mod && typeof mod.initDesktopLibrary === 'function') {
+        mod.initDesktopLibrary({ PanelCore, PanelApp: window.PanelApp, store });
+      }
+    })
+    .catch(() => {});
 }
 
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol) && !window.__TAURI_INTERNALS__) {

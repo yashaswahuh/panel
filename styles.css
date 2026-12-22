@@ -1909,3 +1909,162 @@ html[data-motion="reduced"] *::after {
   color: var(--panel-text-muted); flex-shrink: 0;
 }
 .palette-item.is-selected .palette-item-meta { color: var(--panel-accent-on-soft); opacity: 0.85; }
+
+/* Stage 5: Desktop YACReader-Style Library */
+.desktop-library-root { margin-top: var(--panel-space-md); }
+.desktop-lib-shell {
+  display: grid;
+  gap: var(--panel-space-lg);
+  grid-template-columns: 1fr;
+}
+@media (min-width: 820px) {
+  .desktop-lib-shell {
+    grid-template-columns: 236px minmax(0, 1fr);
+    align-items: start;
+  }
+}
+.desktop-lib-tree {
+  background: var(--panel-surface);
+  border: 1px solid var(--panel-outline-subtle);
+  border-radius: var(--panel-radius-card);
+  padding: var(--panel-space-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--panel-space-lg);
+  max-height: calc(100vh - 140px);
+  overflow-y: auto;
+}
+.dlt-group { display: flex; flex-direction: column; gap: 3px; }
+.dlt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 6px;
+  font-family: var(--panel-font-mono);
+  font-size: var(--panel-text-mono);
+  font-weight: var(--panel-weight-semibold);
+  text-transform: uppercase;
+  color: var(--panel-text-muted);
+}
+.dlt-head-actions { display: flex; gap: 4px; }
+.dlt-tree-row { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.dlt-chevron, .dlt-chevron-spacer {
+  width: 20px; height: 26px; flex-shrink: 0; border: 0; background: transparent;
+  color: var(--panel-text-muted); cursor: pointer; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.dlt-item {
+  flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 6px 8px; border: 0; border-radius: var(--panel-radius-thumb);
+  background: transparent; color: var(--panel-text-secondary);
+  font-size: var(--panel-text-caption); font-weight: var(--panel-weight-semibold);
+  text-align: left; cursor: pointer;
+}
+.dlt-item:hover { background: var(--panel-surface-raised); color: var(--panel-text-primary); }
+.dlt-item.is-active { background: var(--panel-accent-soft); color: var(--panel-accent-on-soft); }
+.dlt-item-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dlt-count { font-family: var(--panel-font-mono); font-size: 10px; opacity: 0.75; flex-shrink: 0; }
+.dlt-mini-btn {
+  width: 22px; height: 22px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--panel-text-muted); cursor: pointer; flex-shrink: 0;
+}
+.dlt-mini-btn:hover { background: var(--panel-surface-raised); color: var(--panel-text-primary); }
+.dlt-empty { padding: 4px 8px; font-size: var(--panel-text-caption); color: var(--panel-text-muted); }
+
+.desktop-lib-main { min-width: 0; display: flex; flex-direction: column; gap: var(--panel-space-md); }
+.desktop-scan-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--panel-space-md);
+  padding: 10px var(--panel-space-md); border-radius: var(--panel-radius-card);
+  background: var(--panel-surface); border: 1px solid var(--panel-accent);
+}
+.desktop-scan-text { display: flex; flex-direction: column; min-width: 0; font-size: var(--panel-text-caption); }
+.desktop-scan-text span { font-family: var(--panel-font-mono); font-size: var(--panel-text-mono); color: var(--panel-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 42ch; }
+
+.desktop-lib-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--panel-space-sm); }
+.desktop-lib-subtoolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--panel-space-sm); }
+.desktop-lib-view-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--panel-space-sm); }
+
+.desktop-bulk-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--panel-space-sm);
+  padding: 10px var(--panel-space-md); border-radius: var(--panel-radius-card);
+  background: var(--panel-accent-soft); color: var(--panel-accent-on-soft);
+  border: 1px solid color-mix(in srgb, var(--panel-accent) 45%, transparent);
+}
+.desktop-bulk-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.desktop-virtual-scroll {
+  height: calc(100vh - 280px); min-height: 420px; overflow-y: auto; position: relative;
+  padding-right: 4px;
+}
+.desktop-virtual-spacer { position: relative; width: 100%; }
+.desktop-virtual-grid {
+  position: absolute; top: 0; left: 0; right: 0;
+  display: grid; gap: 16px;
+}
+.desktop-comic-card {
+  display: flex; flex-direction: column; gap: 6px; padding: 4px;
+  border-radius: var(--panel-radius-card); cursor: pointer;
+  border: 2px solid transparent;
+  transition: border-color var(--panel-motion-fast) var(--panel-motion-ease);
+}
+.desktop-comic-card:hover { border-color: var(--panel-outline); }
+.desktop-comic-card.is-selected {
+  border-color: var(--panel-accent);
+  background: color-mix(in srgb, var(--panel-accent-soft) 35%, transparent);
+}
+.desktop-fav-badge {
+  position: absolute; bottom: 14px; right: 6px;
+  width: 20px; height: 20px; border-radius: 50%;
+  background: rgba(14, 14, 17, 0.85); color: var(--panel-warning);
+  display: inline-flex; align-items: center; justify-content: center; font-size: 11px;
+}
+
+.desktop-table-wrap {
+  overflow-x: auto; max-height: calc(100vh - 280px);
+  border: 1px solid var(--panel-outline-subtle); border-radius: var(--panel-radius-card);
+  background: var(--panel-surface);
+}
+.desktop-table { width: 100%; border-collapse: collapse; font-size: var(--panel-text-caption); }
+.desktop-table th {
+  position: sticky; top: 0; z-index: 2; text-align: left;
+  background: var(--panel-surface-raised); border-bottom: 1px solid var(--panel-outline);
+  padding: 0;
+}
+.desktop-th-btn {
+  width: 100%; text-align: left; padding: 10px 12px; border: 0; background: transparent;
+  color: var(--panel-text-secondary); font-weight: var(--panel-weight-semibold); cursor: pointer; white-space: nowrap;
+}
+.desktop-th-btn.is-active { color: var(--panel-accent); }
+.desktop-table-row { border-bottom: 1px solid var(--panel-outline-subtle); cursor: pointer; }
+.desktop-table-row:hover { background: var(--panel-surface-raised); }
+.desktop-table-row.is-selected { background: var(--panel-accent-soft); color: var(--panel-accent-on-soft); }
+.desktop-table td { padding: 9px 12px; white-space: nowrap; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+.mono-cell { font-family: var(--panel-font-mono); font-size: var(--panel-text-mono); color: var(--panel-text-secondary); }
+
+.coverflow-wrap {
+  display: flex; flex-direction: column; align-items: center; gap: var(--panel-space-lg);
+  padding: var(--panel-space-xl) var(--panel-space-md);
+  background: var(--panel-surface); border: 1px solid var(--panel-outline-subtle);
+  border-radius: var(--panel-radius-card); outline: none; overflow: hidden;
+}
+.coverflow-stage {
+  position: relative; width: 100%; height: 320px;
+  display: flex; align-items: center; justify-content: center;
+}
+.coverflow-card {
+  position: absolute; width: 190px; aspect-ratio: 2 / 3; padding: 0; border: 0;
+  border-radius: var(--panel-radius-card); overflow: hidden;
+  background: var(--panel-surface-raised); box-shadow: var(--poster-shadow);
+  cursor: pointer; transition: transform var(--panel-motion-default) var(--panel-motion-ease), opacity var(--panel-motion-default) var(--panel-motion-ease);
+}
+.coverflow-card.is-active { outline: 2px solid var(--panel-accent); }
+.coverflow-card img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.coverflow-meta { text-align: center; display: flex; flex-direction: column; gap: 6px; }
+.coverflow-meta h3 { margin: 0; font-size: var(--panel-text-section); }
+.coverflow-meta p { margin: 0 0 6px; font-size: var(--panel-text-caption); color: var(--panel-text-secondary); }
+
+.desktop-drag-row { cursor: grab; }
+.desktop-drag-row.is-dragging { opacity: 0.45; }
+.desktop-drag-row.is-drag-target { border-color: var(--panel-accent); }
+.drag-handle { color: var(--panel-text-muted); font-weight: 700; cursor: grab; user-select: none; }
+.desktop-context-menu { position: fixed; min-width: 210px; z-index: 95; gap: 2px; padding: 6px; }

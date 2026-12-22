@@ -1,21 +1,70 @@
+pub mod covers;
+pub mod db;
+pub mod library;
+pub mod metadata;
+pub mod watcher;
+
+use covers::{
+    clear_cover_cache, get_asset_origin as asset_origin_impl, get_cache_stats, serve_panel_asset,
+    spawn_cover_extraction, CacheStats, CoverWorkerState,
+};
+use db::{
+    ComicPatch, ComicQuery, ComicQueryResult, Database, DuplicateGroup, FolderRecord,
+    FolderTreeNode, ReadingListRecord, SeriesGroup, SmartFilterRecord, TagCount,
+};
+use library::{trigger_background_scan, LibraryScanLock};
+use metadata::is_allowed_comic_extension;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, Theme, WebviewWindow,
     WindowEvent,
 };
 use tauri_plugin_dialog::{DialogExt, FilePath};
+use watcher::{sync_watcher_with_db, WatcherState};
 
 pub const MIN_WINDOW_WIDTH: u32 = 760;
 pub const MIN_WINDOW_HEIGHT: u32 = 540;
 pub const DEFAULT_WINDOW_WIDTH: u32 = 1280;
 pub const DEFAULT_WINDOW_HEIGHT: u32 = 820;
 
-const ALLOWED_COMIC_EXTENSIONS: [&str; 4] = ["cbz", "cbr", "zip", "pdf"];
 const WINDOW_STATE_FILENAME: &str = "window_state.json";
+
+/// Accepts an `i64` encoded as either a JSON number or a decimal string (from DOM `data-*` attributes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FlexId(pub i64);
+
+impl<'de> serde::Deserialize<'de> for FlexId {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct FlexIdVisitor;
+        impl<'de> serde::de::Visitor<'de> for FlexIdVisitor {
+            type Value = FlexId;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("an integer or numeric string ID")
+            }
+            fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<FlexId, E> {
+                Ok(FlexId(v))
+            }
+            fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<FlexId, E> {
+                i64::try_from(v).map(FlexId).map_err(E::custom)
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<FlexId, E> {
+                v.trim()
+                    .parse::<i64>()
+                    .map(FlexId)
+                    .map_err(|_| E::custom(format!("invalid numeric id '{v}'")))
+            }
+        }
+        deserializer.deserialize_any(FlexIdVisitor)
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WindowState {
@@ -43,18 +92,6 @@ struct LaunchFilesState(Mutex<Vec<String>>);
 struct WindowStateTracker {
     state: Mutex<WindowState>,
     has_position: Mutex<bool>,
-}
-
-/// Returns true iff `path` has an allowed comic archive/document extension
-/// (`.cbz`, `.cbr`, `.zip`, or `.pdf`, case-insensitive).
-pub fn is_allowed_comic_extension(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .map(|ext| {
-            let lower = ext.to_ascii_lowercase();
-            ALLOWED_COMIC_EXTENSIONS.contains(&lower.as_str())
-        })
-        .unwrap_or(false)
 }
 
 /// Filters CLI arguments, rejecting flags and non-comic paths, and keeping only
@@ -257,7 +294,8 @@ fn persist_current_window_state(app: &AppHandle, window: &WebviewWindow) {
 }
 
 fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
-    let open_comic = MenuItem::with_id(app, "open-comic", "Open Comic...", true, Some("CmdOrCtrl+O"))?;
+    let open_comic =
+        MenuItem::with_id(app, "open-comic", "Open Comic...", true, Some("CmdOrCtrl+O"))?;
     let add_folder = MenuItem::with_id(
         app,
         "add-folder",
@@ -265,8 +303,10 @@ fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         true,
         Some("CmdOrCtrl+Shift+O"),
     )?;
-    let export_sync = MenuItem::with_id(app, "export-sync", "Export Sync JSON...", true, None::<&str>)?;
-    let import_sync = MenuItem::with_id(app, "import-sync", "Import Sync JSON...", true, None::<&str>)?;
+    let export_sync =
+        MenuItem::with_id(app, "export-sync", "Export Sync JSON...", true, None::<&str>)?;
+    let import_sync =
+        MenuItem::with_id(app, "import-sync", "Import Sync JSON...", true, None::<&str>)?;
     let quit = PredefinedMenuItem::quit(app, Some("Quit"))?;
 
     let file_menu = Submenu::with_items(
@@ -284,9 +324,12 @@ fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         ],
     )?;
 
-    let rescan_all = MenuItem::with_id(app, "rescan-library", "Rescan All", true, Some("CmdOrCtrl+R"))?;
-    let find_dups = MenuItem::with_id(app, "find-duplicates", "Find Duplicates", true, None::<&str>)?;
-    let manage_folders = MenuItem::with_id(app, "manage-folders", "Manage Folders", true, None::<&str>)?;
+    let rescan_all =
+        MenuItem::with_id(app, "rescan-library", "Rescan All", true, Some("CmdOrCtrl+R"))?;
+    let find_dups =
+        MenuItem::with_id(app, "find-duplicates", "Find Duplicates", true, None::<&str>)?;
+    let manage_folders =
+        MenuItem::with_id(app, "manage-folders", "Manage Folders", true, None::<&str>)?;
 
     let library_menu = Submenu::with_items(
         app,
@@ -297,8 +340,13 @@ fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
     let toggle_sidebar =
         MenuItem::with_id(app, "toggle-sidebar", "Toggle Sidebar", true, Some("CmdOrCtrl+B"))?;
-    let command_palette =
-        MenuItem::with_id(app, "command-palette", "Command Palette", true, Some("CmdOrCtrl+K"))?;
+    let command_palette = MenuItem::with_id(
+        app,
+        "command-palette",
+        "Command Palette",
+        true,
+        Some("CmdOrCtrl+K"),
+    )?;
     let fullscreen = MenuItem::with_id(app, "toggle-fullscreen", "Fullscreen", true, Some("F11"))?;
 
     let view_menu = Submenu::with_items(
@@ -313,15 +361,17 @@ fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         ],
     )?;
 
-    // Single-key reader shortcuts (M, I, Shift+/) are handled in the web layer when not typing
-    // in an input, so we show the shortcut hint without registering bare OS-level accelerators
-    // that would steal keystrokes from Search/Command Palette inputs.
     let prev_page = MenuItem::with_id(app, "reader-prev", "Previous Page", true, None::<&str>)?;
     let next_page = MenuItem::with_id(app, "reader-next", "Next Page", true, None::<&str>)?;
     let cycle_mode = MenuItem::with_id(app, "reader-mode", "Cycle Mode (M)", true, None::<&str>)?;
     let info_panel = MenuItem::with_id(app, "reader-info", "Info Panel (I)", true, None::<&str>)?;
-    let reader_shortcuts =
-        MenuItem::with_id(app, "reader-shortcuts", "Reader Shortcuts (Shift+/)", true, None::<&str>)?;
+    let reader_shortcuts = MenuItem::with_id(
+        app,
+        "reader-shortcuts",
+        "Reader Shortcuts (Shift+/)",
+        true,
+        None::<&str>,
+    )?;
 
     let reading_menu = Submenu::with_items(
         app,
@@ -349,7 +399,7 @@ fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     )
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 fn set_window_theme(window: WebviewWindow, theme: String) -> Result<(), String> {
     let target = parse_theme_mode(&theme)?;
     window
@@ -357,7 +407,7 @@ fn set_window_theme(window: WebviewWindow, theme: String) -> Result<(), String> 
         .map_err(|err| format!("Failed to update window theme: {err}"))
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 fn take_launch_files(state: State<'_, LaunchFilesState>) -> Vec<String> {
     let Ok(mut files) = state.0.lock() else {
         return Vec::new();
@@ -365,20 +415,20 @@ fn take_launch_files(state: State<'_, LaunchFilesState>) -> Vec<String> {
     std::mem::take(&mut *files)
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 fn read_comic_file_bytes(path: String) -> Result<Vec<u8>, String> {
     let valid = validate_readable_comic_path(&path)?;
     fs::read(&valid).map_err(|err| format!("Failed to read comic file '{}': {err}", valid.display()))
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 async fn pick_comic_files(app: AppHandle) -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let picked = app
             .dialog()
             .file()
             .set_title("Open Comic Archive")
-            .add_filter("Comic Archives", &ALLOWED_COMIC_EXTENSIONS)
+            .add_filter("Comic Archives", &metadata::ALLOWED_COMIC_EXTENSIONS)
             .blocking_pick_files();
 
         let Some(files) = picked else {
@@ -399,7 +449,7 @@ async fn pick_comic_files(app: AppHandle) -> Result<Vec<String>, String> {
     .map_err(|err| format!("Comic picker task failed: {err}"))?
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 async fn pick_library_folder(app: AppHandle) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let picked = app
@@ -415,6 +465,287 @@ async fn pick_library_folder(app: AppHandle) -> Result<Option<String>, String> {
     })
     .await
     .map_err(|err| format!("Folder picker task failed: {err}"))?
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn get_asset_origin() -> String {
+    asset_origin_impl()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn library_list_folders(db: State<'_, Arc<Database>>) -> Result<Vec<FolderRecord>, String> {
+    db.list_folders()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn library_add_folder(
+    app: AppHandle,
+    db: State<'_, Arc<Database>>,
+    path: String,
+    label: Option<String>,
+) -> Result<FolderRecord, String> {
+    let dir = Path::new(path.trim());
+    if !dir.is_dir() {
+        return Err(format!("Selected folder does not exist: {}", dir.display()));
+    }
+    let canon = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let clean = clean_windows_verbatim_prefix(&canon);
+    let record = db.add_folder(&clean, label.as_deref())?;
+    sync_watcher_with_db(&app);
+    trigger_background_scan(&app, Some(record.id));
+    Ok(record)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn library_remove_folder(
+    app: AppHandle,
+    db: State<'_, Arc<Database>>,
+    folder_id: FlexId,
+) -> Result<(), String> {
+    db.remove_folder(folder_id.0)?;
+    sync_watcher_with_db(&app);
+    let _ = app.emit(
+        "panel://library-updated",
+        serde_json::json!({ "folder_id": folder_id.0 }),
+    );
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn library_scan(app: AppHandle, folder_id: Option<FlexId>) -> Result<(), String> {
+    trigger_background_scan(&app, folder_id.map(|f| f.0));
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn library_get_folder_tree(
+    db: State<'_, Arc<Database>>,
+    folder_id: Option<FlexId>,
+) -> Result<Vec<FolderTreeNode>, String> {
+    db.get_folder_tree(folder_id.map(|f| f.0))
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command(rename_all = "snake_case")]
+fn library_query_comics(
+    db: State<'_, Arc<Database>>,
+    search: Option<String>,
+    folder_id: Option<FlexId>,
+    folder_path: Option<String>,
+    section: Option<String>,
+    list_id: Option<FlexId>,
+    publisher: Option<String>,
+    status: Option<String>,
+    year: Option<i64>,
+    tag: Option<String>,
+    series: Option<String>,
+    sort_by: Option<String>,
+    sort_dir: Option<String>,
+    offset: Option<i64>,
+    limit: Option<i64>,
+) -> Result<ComicQueryResult, String> {
+    db.query_comics(&ComicQuery {
+        search,
+        folder_id: folder_id.map(|f| f.0),
+        folder_path,
+        section,
+        list_id: list_id.map(|l| l.0),
+        publisher,
+        status,
+        year,
+        tag,
+        series,
+        sort_by,
+        sort_dir,
+        offset,
+        limit,
+    })
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn library_get_series_groups(
+    db: State<'_, Arc<Database>>,
+    search: Option<String>,
+    folder_id: Option<FlexId>,
+    status: Option<String>,
+    publisher: Option<String>,
+) -> Result<Vec<SeriesGroup>, String> {
+    db.get_series_groups(
+        search.as_deref(),
+        folder_id.map(|f| f.0),
+        status.as_deref(),
+        publisher.as_deref(),
+    )
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn library_update_comics(
+    app: AppHandle,
+    db: State<'_, Arc<Database>>,
+    comic_ids: Vec<FlexId>,
+    patch: ComicPatch,
+) -> Result<usize, String> {
+    let raw_ids: Vec<i64> = comic_ids.into_iter().map(|c| c.0).collect();
+    let updated = db.update_comics(&raw_ids, &patch)?;
+    let _ = app.emit(
+        "panel://library-updated",
+        serde_json::json!({ "updated": updated }),
+    );
+    Ok(updated)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn library_remove_comics(
+    app: AppHandle,
+    db: State<'_, Arc<Database>>,
+    comic_ids: Vec<FlexId>,
+) -> Result<usize, String> {
+    let raw_ids: Vec<i64> = comic_ids.into_iter().map(|c| c.0).collect();
+    let removed = db.remove_comics(&raw_ids)?;
+    let _ = app.emit(
+        "panel://library-updated",
+        serde_json::json!({ "removed": removed }),
+    );
+    Ok(removed)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn library_find_duplicates(
+    db: State<'_, Arc<Database>>,
+    mode: Option<String>,
+) -> Result<Vec<DuplicateGroup>, String> {
+    db.find_duplicates(mode.as_deref())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn library_get_lists(db: State<'_, Arc<Database>>) -> Result<Vec<ReadingListRecord>, String> {
+    db.get_lists()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn library_create_list(
+    db: State<'_, Arc<Database>>,
+    name: String,
+    description: Option<String>,
+) -> Result<ReadingListRecord, String> {
+    db.create_list(&name, description.as_deref())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn library_delete_list(db: State<'_, Arc<Database>>, list_id: FlexId) -> Result<(), String> {
+    db.delete_list(list_id.0)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn library_add_to_list(
+    db: State<'_, Arc<Database>>,
+    list_id: FlexId,
+    comic_ids: Vec<FlexId>,
+) -> Result<(), String> {
+    let raw_ids: Vec<i64> = comic_ids.into_iter().map(|c| c.0).collect();
+    db.add_to_list(list_id.0, &raw_ids)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn library_remove_from_list(
+    db: State<'_, Arc<Database>>,
+    list_id: FlexId,
+    comic_ids: Vec<FlexId>,
+) -> Result<(), String> {
+    let raw_ids: Vec<i64> = comic_ids.into_iter().map(|c| c.0).collect();
+    db.remove_from_list(list_id.0, &raw_ids)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn library_reorder_list(
+    db: State<'_, Arc<Database>>,
+    list_id: FlexId,
+    comic_ids: Vec<FlexId>,
+) -> Result<(), String> {
+    let raw_ids: Vec<i64> = comic_ids.into_iter().map(|c| c.0).collect();
+    db.reorder_list(list_id.0, &raw_ids)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn library_tags_list(db: State<'_, Arc<Database>>) -> Result<Vec<TagCount>, String> {
+    db.tags_list()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn library_list_smart_filters(
+    db: State<'_, Arc<Database>>,
+) -> Result<Vec<SmartFilterRecord>, String> {
+    db.list_smart_filters()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn library_save_smart_filter(
+    db: State<'_, Arc<Database>>,
+    id: Option<FlexId>,
+    name: String,
+    query_json: String,
+) -> Result<SmartFilterRecord, String> {
+    db.save_smart_filter(id.map(|i| i.0), &name, &query_json)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn library_delete_smart_filter(
+    db: State<'_, Arc<Database>>,
+    filter_id: FlexId,
+) -> Result<(), String> {
+    db.delete_smart_filter(filter_id.0)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn library_show_in_folder(db: State<'_, Arc<Database>>, comic_id: FlexId) -> Result<(), String> {
+    let Some((raw_path, _, _)) = db.get_comic_path_and_format(comic_id.0)? else {
+        return Err("Comic not found in library.".to_string());
+    };
+    let valid = validate_readable_comic_path(&raw_path)?;
+    let clean = clean_windows_verbatim_prefix(&valid);
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let escaped = clean.replace('"', "");
+        std::process::Command::new("explorer.exe")
+            .raw_arg(format!("/select,\"{escaped}\""))
+            .spawn()
+            .map_err(|e| format!("Failed to open Explorer: {e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .args(["-R", &clean])
+            .spawn()
+            .map_err(|e| format!("Failed to open Finder: {e}"))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(parent) = Path::new(&clean).parent() {
+            std::process::Command::new("xdg-open")
+                .arg(parent)
+                .spawn()
+                .map_err(|e| format!("Failed to open file manager: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn library_get_cache_stats(cover_state: State<'_, CoverWorkerState>) -> CacheStats {
+    get_cache_stats(&cover_state.cache_dir)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn library_clear_cover_cache(
+    app: AppHandle,
+    db: State<'_, Arc<Database>>,
+    cover_state: State<'_, CoverWorkerState>,
+) -> Result<(), String> {
+    clear_cover_cache(&db, &cover_state.cache_dir)?;
+    spawn_cover_extraction(&app);
+    Ok(())
 }
 
 fn focus_main_window(app: &AppHandle) {
@@ -438,7 +769,11 @@ pub fn run() {
                 let _ = app.emit_to("main", "panel://open-file", file_path);
             }
         }))
+        .register_uri_scheme_protocol("panel-asset", |ctx, request| {
+            serve_panel_asset(ctx.app_handle(), request.uri())
+        })
         .manage(LaunchFilesState(Mutex::new(initial_files)))
+        .manage(LibraryScanLock(Mutex::new(())))
         .manage(WindowStateTracker {
             state: Mutex::new(WindowState::default()),
             has_position: Mutex::new(false),
@@ -449,13 +784,68 @@ pub fn run() {
             read_comic_file_bytes,
             pick_comic_files,
             pick_library_folder,
+            get_asset_origin,
+            library_list_folders,
+            library_add_folder,
+            library_remove_folder,
+            library_scan,
+            library_get_folder_tree,
+            library_query_comics,
+            library_get_series_groups,
+            library_update_comics,
+            library_remove_comics,
+            library_find_duplicates,
+            library_get_lists,
+            library_create_list,
+            library_delete_list,
+            library_add_to_list,
+            library_remove_from_list,
+            library_reorder_list,
+            library_tags_list,
+            library_list_smart_filters,
+            library_save_smart_filter,
+            library_delete_smart_filter,
+            library_show_in_folder,
+            library_get_cache_stats,
+            library_clear_cover_cache,
         ])
         .setup(|app| {
+            let data_dir = app
+                .path()
+                .app_data_dir()
+                .map_err(|e| format!("Cannot resolve app_data_dir: {e}"))?;
+            let db_path = data_dir.join("panel_library.db");
+            let db = Arc::new(Database::open(&db_path)?);
+
+            let cache_dir = app
+                .path()
+                .app_cache_dir()
+                .map_err(|e| format!("Cannot resolve app_cache_dir: {e}"))?
+                .join("covers");
+            let _ = fs::create_dir_all(&cache_dir);
+
+            app.manage(Arc::clone(&db));
+            app.manage(CoverWorkerState {
+                cache_dir,
+                running: Arc::new(AtomicBool::new(false)),
+            });
+
+            let watcher = WatcherState::start(app.handle());
+            watcher.sync_folders(&db);
+            app.manage(watcher);
+
             let menu = build_app_menu(app.handle())?;
             app.set_menu(menu)?;
 
             if let Some(main_win) = app.get_webview_window("main") {
                 restore_window_state(app.handle(), &main_win);
+            }
+
+            // Trigger incremental background rescan on launch if folders are linked
+            if !db.list_folders().unwrap_or_default().is_empty() {
+                trigger_background_scan(app.handle(), None);
+            } else {
+                spawn_cover_extraction(app.handle());
             }
 
             Ok(())
@@ -542,10 +932,10 @@ mod tests {
         let filtered = filter_comic_file_args([
             "--verbose".to_string(),
             cbz.to_string_lossy().to_string(),
-            cbz.to_string_lossy().to_string(), // duplicate should be deduped
+            cbz.to_string_lossy().to_string(),
             exe.to_string_lossy().to_string(),
             missing.to_string_lossy().to_string(),
-            dir.to_string_lossy().to_string(), // directory rejected
+            dir.to_string_lossy().to_string(),
         ]);
 
         assert_eq!(filtered.len(), 1);
