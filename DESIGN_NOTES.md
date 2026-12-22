@@ -130,6 +130,20 @@
   - Added `sync_export_library_state` and `sync_import_library_state` (non-destructive SQLite merge + round-trip test, `cargo test` 18/18 passing) in `src-tauri/src/{db.rs,lib.rs}`.
   - Updated `index.html`, `app.js`, `desktop-library.js`, and `desktop-extras.js` with `.json` file Export/Import in Settings > Data & Sync and Desktop SQLite merge wiring.
   - Updated Android `CatalogModels.kt` (`ProgressStore.exportJson`/`importJson` v2 + v1 backwards compatibility) and `MainActivity.kt` (`:app:assembleRelease` `BUILD SUCCESSFUL`).
+- **Stage 9 (Onboarding, Error Boundaries, Accessibility Polish, Smoke Tests & README)**:
+  - Updated `#onboarding-modal` (`app.js`, `index.html`, `styles.css`) to 3 skippable steps (Choose Theme, Pick a Comics Folder, Import Progress Backup) and added rate-limited global `error`/`unhandledrejection` toast boundaries, `115%`/`130%` font token scaling, and `:focus-visible`/`:focus-within` rings.
+  - Fixed `extractFileExtension` in `core/file-validation.js` so `#` in local filenames (e.g. `Marvel Comics #1 (1939).cbz`) is not treated as a URL fragment, and cleaned `core/metadata.js`.
+  - Added `tests/smoke.test.mjs` and `README.md`.
+  - **Final Verification**:
+    - `node scripts/build-web.mjs`: bundled 20 files (`3791.7 KB`) into `dist/` cleanly.
+    - `node --test tests/*.test.mjs`: `12/12` passed (`core.test.mjs` + `smoke.test.mjs`, 0 failed, 0 skipped).
+    - `cargo test --manifest-path src-tauri/Cargo.toml`: `18/18` passed with 0 warnings.
+    - `npx tauri build`: succeeded cleanly, producing `src-tauri/target/release/panel.exe` (`17.58 MB`) and `src-tauri/target/release/bundle/msi/Panel_0.3.0_x64_en-US.msi` (`7.42 MB`).
+    - Android `.\gradlew.bat :app:assembleRelease`: `BUILD SUCCESSFUL`.
+  - **Known Limitations & Follow-Ups**:
+    - `.cbr` (RAR) archives are indexed in the Desktop SQLite library with placeholder covers and validated strictly by magic bytes, while native `.cbr` page decoding is intentionally excluded to avoid proprietary/C++ `unrar` dependencies (users are prompted to convert `.cbr` to `.cbz`/`.zip`/`.pdf`).
+    - Tauri auto-updater (`tauri-plugin-updater`) and code-signing certificates remain follow-up items for public distribution.
+    - Optional cloud sync can be wired in a follow-up via a user-selected synced folder (Syncthing, Dropbox, OneDrive).
 
 ### Sync & Cloud Backup Follow-Up
 - Cross-platform sync uses a local versioned JSON v2 export/import (`readIds`, `bookmarks`, `customSources`, `customLists`, `comicProgress`, `favorites`, `tags`, `settings`, `shortcuts`) with zero accounts or backend servers.

@@ -771,7 +771,10 @@ main {
 .search-input:focus {
   border-color: var(--panel-accent);
   background: var(--panel-bg);
-  outline: none;
+}
+.search-input:focus-visible {
+  outline: 2px solid var(--panel-accent);
+  outline-offset: 2px;
 }
 .search-clear {
   position: absolute;
@@ -1716,6 +1719,9 @@ main {
 .onboarding-steps { display: flex; justify-content: center; gap: 6px; margin-bottom: 14px; }
 .onboarding-dot { width: 7px; height: 7px; border-radius: 999px; background: var(--panel-surface-raised); }
 .onboarding-dot.is-active { width: 22px; background: var(--panel-accent); }
+.onb-card { width: 100%; padding: 14px; border-radius: var(--panel-radius-card); background: var(--panel-surface-raised); border: 1px solid var(--panel-outline-subtle); display: flex; flex-direction: column; gap: 10px; text-align: left; }
+.onb-status { font-family: var(--panel-font-mono); font-size: var(--panel-text-mono); color: var(--panel-text-secondary); margin: 0; }
+.onb-textarea { width: 100%; min-height: 82px; padding: 10px 12px; border-radius: var(--panel-radius-thumb); background: var(--panel-bg); border: 1px solid var(--panel-outline-subtle); color: var(--panel-text-primary); font-family: var(--panel-font-mono); font-size: var(--panel-text-mono); resize: vertical; }
 .pub-select-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; width: 100%; }
 .pub-select-card { display: flex; align-items: center; gap: 10px; padding: 12px; border-radius: var(--panel-radius-card); background: var(--panel-surface-raised); border: 1px solid var(--panel-outline-subtle); cursor: pointer; text-align: left; }
 .pub-select-card.is-selected { background: var(--panel-accent-soft); border-color: var(--panel-accent); }
@@ -1828,9 +1834,31 @@ main {
 /* Accessibility Modes & Skip Link */
 .skip-link { position: fixed; top: -100px; left: 16px; z-index: 100; background: var(--panel-accent); color: var(--panel-accent-on); padding: 10px 16px; border-radius: var(--panel-radius-chip); font-weight: 600; font-size: var(--panel-text-caption); text-decoration: none; }
 .skip-link:focus { top: 14px; }
-html[data-font="lg"] { font-size: 115%; }
-html[data-font="xl"] { font-size: 130%; }
-html[data-font="lg"] body, html[data-font="xl"] body { font-size: 1rem; }
+html[data-font="lg"] {
+  font-size: 115%;
+  --panel-text-title: 25.3px;
+  --panel-text-title-lh: 32px;
+  --panel-text-section: 18.4px;
+  --panel-text-section-lh: 25px;
+  --panel-text-body: 16.1px;
+  --panel-text-body-lh: 23px;
+  --panel-text-caption: 13.8px;
+  --panel-text-caption-lh: 18px;
+  --panel-text-mono: 12.65px;
+}
+html[data-font="xl"] {
+  font-size: 130%;
+  --panel-text-title: 28.6px;
+  --panel-text-title-lh: 36px;
+  --panel-text-section: 20.8px;
+  --panel-text-section-lh: 29px;
+  --panel-text-body: 18.2px;
+  --panel-text-body-lh: 26px;
+  --panel-text-caption: 15.6px;
+  --panel-text-caption-lh: 21px;
+  --panel-text-mono: 14.3px;
+}
+html[data-font="lg"] body, html[data-font="xl"] body { font-size: var(--panel-text-body); }
 
 html[data-contrast="high"] {
   --panel-bg: #000000;
@@ -1882,6 +1910,9 @@ html[data-motion="reduced"] *::after {
   position: relative; display: flex; align-items: center;
   padding: 4px var(--panel-space-md);
   border-bottom: 1px solid var(--panel-outline-subtle);
+}
+.palette-search-row:focus-within {
+  box-shadow: inset 0 -2px 0 var(--panel-accent);
 }
 .palette-input {
   flex: 1; min-width: 0; height: 46px; padding: 0 12px 0 32px;
@@ -2047,8 +2078,9 @@ html[data-motion="reduced"] *::after {
   display: flex; flex-direction: column; align-items: center; gap: var(--panel-space-lg);
   padding: var(--panel-space-xl) var(--panel-space-md);
   background: var(--panel-surface); border: 1px solid var(--panel-outline-subtle);
-  border-radius: var(--panel-radius-card); outline: none; overflow: hidden;
+  border-radius: var(--panel-radius-card); overflow: hidden;
 }
+.coverflow-wrap:focus-visible { outline: 2px solid var(--panel-accent); outline-offset: 2px; }
 .coverflow-stage {
   position: relative; width: 100%; height: 320px;
   display: flex; align-items: center; justify-content: center;

@@ -44,10 +44,10 @@ export function extractFileExtension(nameOrUrl) {
     try {
       pathPart = new URL(raw).pathname || raw;
     } catch {
-      pathPart = raw;
+      pathPart = raw.split('?')[0].split('#')[0];
     }
   }
-  pathPart = pathPart.split('?')[0].split('#')[0].replace(/\\/g, '/');
+  pathPart = pathPart.replace(/\\/g, '/');
   const lastSegment = pathPart.split('/').pop() || '';
   const dotIdx = lastSegment.lastIndexOf('.');
   if (dotIdx <= 0 || dotIdx === lastSegment.length - 1) return '';

@@ -279,7 +279,7 @@ test('metadata utilities clean filenames, parse series/issue/vol/year/annual, an
     'Amazing Spider-Man #129'
   );
   assert.equal(
-    buildComicLookupQuery('Avengers - Complete Collection Vol 4 (2015) [GetComics].cbz'),
+    buildComicLookupQuery('Avengers - Complete Collection Vol 4 (2015) [Digital-Empire].cbz'),
     'Avengers 4'
   );
 

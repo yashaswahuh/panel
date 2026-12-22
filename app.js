@@ -218,6 +218,25 @@ function showToast(msg, tone = 'default') {
   return nextEl;
 }
 
+let lastGlobalErrorToastAt = 0;
+function reportGlobalError(errLike, fallback) {
+  const now = Date.now();
+  if (now - lastGlobalErrorToastAt < 2500) return;
+  lastGlobalErrorToastAt = now;
+  const raw = errLike?.message || (typeof errLike === 'string' ? errLike : '') || fallback;
+  const clean = String(raw || fallback || 'Unexpected error').trim().slice(0, 140);
+  showToast(`Something went wrong: ${clean}`, 'error');
+}
+
+window.addEventListener('error', (event) => {
+  if (event?.target && event.target !== window) return;
+  reportGlobalError(event?.error || event?.message, 'Unexpected application error');
+});
+
+window.addEventListener('unhandledrejection', (event) => {
+  reportGlobalError(event?.reason, 'Unhandled background action error');
+});
+
 function estimateScope(issues) {
   const txt = String(issues || '');
   const ranges = [...txt.matchAll(/#(\d+)\s*[–-]\s*(\d+)/g)];
@@ -2997,6 +3016,8 @@ document.addEventListener('keydown', (e) => {
 
 function openOnboarding() {
   let step = 0;
+  let pickedFolderText = '';
+  let importStatusText = '';
   const modal = document.getElementById('onboarding-modal');
   const dotsEl = document.getElementById('onb-dots');
   const bodyEl = document.getElementById('onb-body');
@@ -3005,7 +3026,17 @@ function openOnboarding() {
   const skipBtn = document.getElementById('btn-onb-skip');
   if (!modal || !bodyEl) return;
 
+  const isDesktop = typeof window !== 'undefined' && !!window.__TAURI_INTERNALS__ && !!window.__TAURI__?.core?.invoke;
+
+  const onKeyDown = (e) => {
+    if (e.key === 'Escape' && !modal.classList.contains('hidden')) {
+      e.preventDefault();
+      finish();
+    }
+  };
+
   const finish = () => {
+    window.removeEventListener('keydown', onKeyDown);
     userProfile.onboardingCompleted = true;
     saveUserProfile();
     modal.classList.add('hidden');
@@ -3017,103 +3048,139 @@ function openOnboarding() {
   };
 
   const renderStep = () => {
-    backBtn.style.visibility = step > 0 ? 'visible' : 'hidden';
-    nextBtn.textContent = step === 0 ? 'Get Started' : (step === 3 ? 'Enter Panel' : 'Continue');
-    dotsEl.innerHTML = [0, 1, 2, 3].map((i) => `<span class="onboarding-dot ${i === step ? 'is-active' : ''}"></span>`).join('');
+    if (backBtn) backBtn.style.visibility = step > 0 ? 'visible' : 'hidden';
+    if (nextBtn) nextBtn.textContent = step === 2 ? 'Enter Panel' : 'Continue';
+    if (dotsEl) {
+      dotsEl.innerHTML = [0, 1, 2]
+        .map((i) => `<span class="onboarding-dot ${i === step ? 'is-active' : ''}" aria-current="${i === step ? 'step' : 'false'}"></span>`)
+        .join('');
+    }
 
     if (step === 0) {
+      const isLight = document.documentElement.getAttribute('data-theme') === 'light';
       bodyEl.innerHTML = `
-        <img src="favicon.png" width="76" height="76" style="border-radius:18px;" alt="Panel" />
-        <h2 style="margin:0;font-size:24px;font-weight:700;">Your Comic Book Home</h2>
-        <p style="margin:0;color:var(--panel-text-secondary);max-width:42ch;">Track iconic runs, explore pull lists, read local .cbz/.cbr/.zip/.pdf comics, and follow publishers in one place.</p>
-        <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:8px;">
-          ${COMIC_PUBLISHERS.map((p) => `<span class="pub-chip"><span class="pub-dot" style="background:${escapeHtml(p.accentHex)};"></span>${escapeHtml(p.shortName)}</span>`).join('')}
+        <img src="favicon.png" width="64" height="64" style="border-radius:16px;" alt="" aria-hidden="true" />
+        <h2 id="onb-title" style="margin:0;font-size:var(--panel-text-title);font-weight:700;">Choose Your Theme</h2>
+        <p style="margin:0;color:var(--panel-text-secondary);max-width:42ch;">Pick light, dark, AMOLED black, and an accent color to start.</p>
+        <div class="verdict-pills" role="group" aria-label="Theme mode" style="margin:4px 0;">
+          ${['dark', 'light', 'system'].map((m) => `<button type="button" data-onb-theme="${m}" class="pill-btn ${themeMode === m ? 'is-active' : ''}" aria-pressed="${themeMode === m}">${m[0].toUpperCase() + m.slice(1)}</button>`).join('')}
         </div>
-      `;
-    } else if (step === 1) {
-      bodyEl.innerHTML = `
-        <h2 style="margin:0;font-size:22px;font-weight:700;">Create Your Profile</h2>
-        <img id="onb-av-preview" src="${escapeHtml(getAvatarUrl())}" class="settings-hub-avatar" style="width:80px;height:80px;" alt="Avatar" referrerpolicy="no-referrer" />
-        <div style="display:flex;gap:8px;">
-          <input id="onb-file-up" type="file" accept="image/*" class="sr-only" />
-          <button type="button" id="btn-onb-upload" class="panel-btn panel-btn--secondary">Upload Photo</button>
-        </div>
-        <input id="onb-name-in" type="text" class="search-input" style="padding-left:14px;" placeholder="Enter your name" value="${escapeHtml(userProfile.displayName === 'Reader' ? '' : userProfile.displayName)}" />
-        <div class="avatar-grid">
-          ${AVATAR_PRESETS.map((p) => `
-            <button type="button" data-onb-av="${escapeHtml(p.id)}" class="avatar-option ${!userProfile.customAvatarData && userProfile.avatarPresetId === p.id ? 'is-selected' : ''}">
-              <img src="${escapeHtml(p.imageUrl)}" alt="${escapeHtml(p.label)}" />
-              <span>${escapeHtml(p.label)}</span>
-            </button>
-          `).join('')}
-        </div>
-      `;
-      document.getElementById('onb-name-in')?.addEventListener('input', (e) => {
-        userProfile.displayName = e.target.value.trim() || 'Reader';
-      });
-      document.getElementById('btn-onb-upload')?.addEventListener('click', () => document.getElementById('onb-file-up')?.click());
-      document.getElementById('onb-file-up')?.addEventListener('change', (e) => {
-        const f = e.target.files && e.target.files[0];
-        if (!f) return;
-        const reader = new FileReader();
-        reader.onload = () => { userProfile.customAvatarData = reader.result; renderStep(); };
-        reader.readAsDataURL(f);
-      });
-      bodyEl.querySelectorAll('[data-onb-av]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          userProfile.avatarPresetId = btn.getAttribute('data-onb-av');
-          userProfile.customAvatarData = null;
-          renderStep();
-        });
-      });
-    } else if (step === 2) {
-      const favs = new Set(userProfile.favoritePublishers || []);
-      bodyEl.innerHTML = `
-        <h2 style="margin:0;font-size:22px;font-weight:700;">Follow Top Publishers</h2>
-        <p style="margin:0;color:var(--panel-text-secondary);">We'll prioritize series and pull lists from your favorites.</p>
-        <div class="pub-select-grid">
-          ${COMIC_PUBLISHERS.map((p) => `
-            <button type="button" data-onb-pub="${escapeHtml(p.id)}" class="pub-select-card ${favs.has(p.id) ? 'is-selected' : ''}">
-              <span class="pub-dot" style="background:${escapeHtml(p.accentHex)};"></span>
-              <span style="font-size:13px;font-weight:600;">${escapeHtml(p.name)}</span>
-            </button>
-          `).join('')}
-        </div>
-      `;
-      bodyEl.querySelectorAll('[data-onb-pub]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const id = btn.getAttribute('data-onb-pub');
-          const cur = new Set(userProfile.favoritePublishers || []);
-          if (cur.has(id) && cur.size > 1) cur.delete(id);
-          else cur.add(id);
-          userProfile.favoritePublishers = Array.from(cur);
-          renderStep();
-        });
-      });
-    } else {
-      bodyEl.innerHTML = `
-        <h2 style="margin:0;font-size:22px;font-weight:700;">Personalize Your Look</h2>
-        <div class="verdict-pills" style="margin:6px 0;">
-          ${['system', 'light', 'dark'].map((m) => `<button type="button" data-onb-theme="${m}" class="pill-btn ${themeMode === m ? 'is-active' : ''}">${m[0].toUpperCase() + m.slice(1)}</button>`).join('')}
-        </div>
-        <div class="accent-swatches" style="justify-content:center;">
+        <label class="onb-card" style="flex-direction:row;align-items:center;justify-content:space-between;cursor:pointer;">
+          <span>
+            <strong style="display:block;font-size:var(--panel-text-body);">AMOLED Pure Black</strong>
+            <span style="font-size:var(--panel-text-caption);color:var(--panel-text-secondary);">True #000000 backdrop when dark mode is active</span>
+          </span>
+          <input id="onb-amoled-check" type="checkbox" class="a11y-check" ${amoledDark ? 'checked' : ''} ${isLight ? 'disabled' : ''} aria-label="AMOLED Pure Black" />
+        </label>
+        <div class="accent-swatches" role="group" aria-label="Accent palette" style="justify-content:center;">
           ${[['crimson', '#E53935'], ['gold', '#E5A93B'], ['cosmic', '#4C9BFF'], ['emerald', '#34C77B'], ['violet', '#9F77F5']].map(([k, hex]) => `
-            <button type="button" data-onb-acc="${k}" class="swatch-btn ${accentTheme === k ? 'is-active' : ''}"><span class="swatch-dot" style="background:${hex};"></span>${k[0].toUpperCase() + k.slice(1)}</button>
+            <button type="button" data-onb-acc="${k}" class="swatch-btn ${accentTheme === k ? 'is-active' : ''}" aria-pressed="${accentTheme === k}"><span class="swatch-dot" style="background:${hex};"></span>${k[0].toUpperCase() + k.slice(1)}</button>
           `).join('')}
         </div>
       `;
       bodyEl.querySelectorAll('[data-onb-theme]').forEach((btn) => {
         btn.addEventListener('click', () => { applyThemeMode(btn.getAttribute('data-onb-theme')); renderStep(); });
       });
+      document.getElementById('onb-amoled-check')?.addEventListener('change', (e) => {
+        amoledDark = !!e.target.checked;
+        applyThemeMode(themeMode);
+        renderStep();
+      });
       bodyEl.querySelectorAll('[data-onb-acc]').forEach((btn) => {
         btn.addEventListener('click', () => { accentTheme = btn.getAttribute('data-onb-acc'); applyAccent(); renderStep(); });
+      });
+    } else if (step === 1) {
+      const currentLabel = pickedFolderText || document.getElementById('reader-folder-label')?.textContent || 'No folder linked yet (you can skip and add one later).';
+      bodyEl.innerHTML = `
+        <h2 id="onb-title" style="margin:0;font-size:var(--panel-text-title);font-weight:700;">Pick a Comics Folder</h2>
+        <p style="margin:0;color:var(--panel-text-secondary);max-width:44ch;">Scan local <code>.cbz</code>, <code>.cbr</code>, <code>.zip</code>, and <code>.pdf</code> files directly from your device. Zero external sources are built in.</p>
+        <div class="onb-card">
+          <button type="button" id="btn-onb-pick-folder" class="panel-btn panel-btn--primary" style="width:100%;">
+            ${isDesktop ? 'Choose Comics Folder…' : 'Select Comics Folder…'}
+          </button>
+          <p id="onb-folder-status" class="onb-status">${escapeHtml(currentLabel)}</p>
+        </div>
+      `;
+      document.getElementById('btn-onb-pick-folder')?.addEventListener('click', async () => {
+        if (isDesktop) {
+          try {
+            const path = await window.__TAURI__.core.invoke('pick_library_folder');
+            if (!path) return;
+            const folder = await window.__TAURI__.core.invoke('library_add_folder', { path });
+            pickedFolderText = `Linked: ${path}`;
+            const statusEl = document.getElementById('onb-folder-status');
+            if (statusEl) statusEl.textContent = pickedFolderText;
+            if (folder?.id) {
+              window.__TAURI__.core.invoke('library_scan', { folder_id: folder.id }).catch(() => {});
+            }
+            window.PanelDesktopLibrary?.refresh?.();
+            showToast('Comics folder added to Library', 'success');
+          } catch (err) {
+            showToast(err?.message || String(err) || 'Could not link folder.', 'warning');
+          }
+          return;
+        }
+        const pickBtn = document.getElementById('btn-pick-folder');
+        if (pickBtn) {
+          pickBtn.click();
+          setTimeout(() => {
+            const lbl = document.getElementById('reader-folder-label')?.textContent;
+            if (lbl) {
+              pickedFolderText = lbl;
+              const statusEl = document.getElementById('onb-folder-status');
+              if (statusEl) statusEl.textContent = lbl;
+            }
+          }, 600);
+        }
+      });
+    } else {
+      bodyEl.innerHTML = `
+        <h2 id="onb-title" style="margin:0;font-size:var(--panel-text-title);font-weight:700;">Import Progress Backup</h2>
+        <p style="margin:0;color:var(--panel-text-secondary);max-width:44ch;">Optional: restore reading progress, lists, themes, and shortcuts from a Panel v1/v2 <code>.json</code> export.</p>
+        <div class="onb-card">
+          <input id="onb-sync-file" type="file" accept=".json,application/json" class="sr-only" />
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" id="btn-onb-import-file" class="panel-btn panel-btn--secondary" style="flex:1;">Choose .json File</button>
+            <button type="button" id="btn-onb-import-json" class="panel-btn panel-btn--primary" style="flex:1;">Import Pasted JSON</button>
+          </div>
+          <textarea id="onb-sync-json" class="onb-textarea" aria-label="Paste Panel JSON backup" placeholder="Or paste Panel sync JSON here…"></textarea>
+          <p id="onb-sync-status" class="onb-status">${escapeHtml(importStatusText || 'Nothing imported yet — skip anytime.')}</p>
+        </div>
+      `;
+      document.getElementById('btn-onb-import-file')?.addEventListener('click', () => {
+        document.getElementById('onb-sync-file')?.click();
+      });
+      document.getElementById('onb-sync-file')?.addEventListener('change', async (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (!f) return;
+        try {
+          const text = await f.text();
+          const ta = document.getElementById('onb-sync-json');
+          if (ta) ta.value = text;
+          const ok = await runSyncImport(text);
+          importStatusText = ok ? `Imported "${f.name}" successfully.` : 'Invalid Panel sync JSON file.';
+          const statusEl = document.getElementById('onb-sync-status');
+          if (statusEl) statusEl.textContent = importStatusText;
+        } catch {
+          showToast('Could not read JSON file.', 'warning');
+        } finally {
+          e.target.value = '';
+        }
+      });
+      document.getElementById('btn-onb-import-json')?.addEventListener('click', async () => {
+        const raw = document.getElementById('onb-sync-json')?.value || '';
+        const ok = await runSyncImport(raw);
+        importStatusText = ok ? 'Backup JSON imported successfully.' : 'Invalid or empty JSON payload.';
+        const statusEl = document.getElementById('onb-sync-status');
+        if (statusEl) statusEl.textContent = importStatusText;
       });
     }
   };
 
-  backBtn.onclick = () => { if (step > 0) { step--; renderStep(); } };
-  skipBtn.onclick = finish;
-  nextBtn.onclick = () => { if (step < 3) { step++; renderStep(); } else finish(); };
+  window.addEventListener('keydown', onKeyDown);
+  if (backBtn) backBtn.onclick = () => { if (step > 0) { step--; renderStep(); } };
+  if (skipBtn) skipBtn.onclick = finish;
+  if (nextBtn) nextBtn.onclick = () => { if (step < 2) { step++; renderStep(); } else finish(); };
   renderStep();
   modal.classList.remove('hidden');
 }
@@ -3637,7 +3704,7 @@ async function runSyncImport(raw) {
   const res = applySyncToStore(raw, store);
   if (!res.ok) {
     showToast(res.error || 'Invalid JSON format.', 'warning');
-    return;
+    return false;
   }
   readIds = new Set(store.getReadIds());
   savedIds = new Set(store.getBookmarks());
@@ -3690,6 +3757,7 @@ async function runSyncImport(raw) {
 
   refreshExportTextarea();
   showToast(`Imported v${res.version} sync (${readIds.size} read, ${savedIds.size} saved${deskMergedText})`, 'success');
+  return true;
 }
 
 document.getElementById('btn-download-json')?.addEventListener('click', async () => {

@@ -855,16 +855,16 @@
   </div>
 
   <!-- Onboarding Modal -->
-  <div id="onboarding-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Welcome setup">
+  <div id="onboarding-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="onb-title">
     <div class="modal-dialog onboarding-dialog">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-        <button id="btn-onb-back" type="button" class="icon-btn" aria-label="Back">←</button>
-        <div id="onb-dots" class="onboarding-steps"></div>
-        <button id="btn-onb-skip" type="button" class="panel-btn panel-btn--tertiary">Skip</button>
+        <button id="btn-onb-back" type="button" class="icon-btn" aria-label="Previous step">←</button>
+        <div id="onb-dots" class="onboarding-steps" aria-label="Onboarding step indicator"></div>
+        <button id="btn-onb-skip" type="button" class="panel-btn panel-btn--tertiary" aria-label="Skip welcome setup">Skip</button>
       </div>
       <div id="onb-body" style="display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center;"></div>
       <div style="margin-top:18px;">
-        <button id="btn-onb-next" type="button" class="panel-btn panel-btn--primary" style="width:100%;">Get Started</button>
+        <button id="btn-onb-next" type="button" class="panel-btn panel-btn--primary" style="width:100%;">Continue</button>
       </div>
     </div>
   </div>

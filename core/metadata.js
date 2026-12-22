@@ -2,7 +2,7 @@ const COMIC_ARCHIVE_EXT_RE = /\.(cbz|cbr|cbt|cb7|cbs|cba|zip|rar|7z|tar|pdf|epub
 const BRACKET_TAG_RE = /\[[^\]]*\]/g;
 const PAREN_TAG_RE = /\([^)]*\)/g;
 const COMIC_QUERY_NOISE_RE =
-  /\b(?:of\s+\d+|g85|collection|omnibus|tpb|trade paperback|complete|edition|deluxe|hardcover|hc|vol(?:ume)?|book|digital|getcomics|empire|kileko|minutemen|dcp|webrip|c2c|hd|fixed|repack|scan)\b/gi;
+  /\b(?:of\s+\d+|g85|collection|omnibus|tpb|trade paperback|complete|edition|deluxe|hardcover|hc|vol(?:ume)?|book|digital|empire|kileko|minutemen|dcp|webrip|c2c|hd|fixed|repack|scan)\b/gi;
 
 const SEARCH_ALIASES = [
   [/\bspidey\b/g, 'spider man'],
