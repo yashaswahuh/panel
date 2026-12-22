@@ -47,3 +47,57 @@
 - **Reading Streak**: `computeReadingStreak` + `reading_activity_dates_v1` tracks daily guide/reader activity and shows a compact streak pill on Home.
 - **Releases & Library Polish**: Added "Today" month jump pill in Releases, folder rescan action in Library `+` sheet, and confirmation dialog before deleting custom reading lists.
 - **Deprecation Cleanup**: Migrated `Icons.Filled.OpenInNew`, `Icons.Filled.Sort`, and `rememberSwipeToDismissBoxState` (`snapTo(Settled)`) with zero Kotlin compiler warnings.
+
+---
+
+## Web & Desktop Audit & Architecture Plan
+
+### Baseline Web Audit
+- **Existing Assets**: `index.html`, `styles.css`, `app.js`, `reader.js`, `data/catalog.js` (generated from `scripts/catalog-seed.json` via `scripts/build-catalog.mjs`), and `favicon.png` (192×192 PNG).
+- **Existing Gaps**:
+  - No `package.json`, build pipeline, PWA manifest (`manifest.webmanifest`), or service worker (`sw.js`).
+  - `app.js` and `styles.css` predate the Android v0.3.0 `DesignTokens.kt` / `Color.kt` / `Type.kt` unification (`#131315` / `#ff3b3b` instead of `#0E0E11` / `#17171C` / `#222229` / `#E53935`, missing unified `Panel*` components).
+  - `app.js` contains hardcoded `BUILT_IN_SOURCES` (`getcomics`, `comics_codes`), violating the strict no-hardcoded-sources policy.
+  - `reader.js` parses ZIP/CBZ synchronously on the main thread, lacks `ComicInfo.xml` parsing, lacks magic-byte file validation, and lacks a desktop/FSA library indexer.
+
+### Web Stack
+- **Architecture**: Zero-framework vanilla HTML5, CSS custom properties, and ES modules (`core/*.js`) paired with a lightweight Node build script (`scripts/build-web.mjs`) that bundles `index.html`, `styles.css`, `app.js`, `reader.js`, `favicon.png`, `data/catalog.js`, `core/`, `manifest.webmanifest`, `sw.js`, and optional desktop/web scripts into `dist/`.
+- **PWA Support**: `manifest.webmanifest` (`display: standalone`, `#0E0E11` theme/background) + `sw.js` offline shell caching for same-origin static assets.
+
+### Desktop Decision: Tauri 2 (Why Not Electron)
+- **Chosen Runtime**: **Tauri 2** (`src-tauri/`, Rust backend + OS WebView2 on Windows), configured with `frontendDist: "../dist"` to reuse the exact `dist/` bundle produced by `scripts/build-web.mjs`.
+- **Why Not Electron**:
+  - Electron ships a full Chromium + Node runtime per app (~150–250 MB installer, high idle RAM); Tauri 2 uses system WebView2 (~8–15 MB installer, much lower memory footprint for long reading sessions and large multi-GB local comic libraries).
+  - Rust provides native-speed parallel folder scanning, `zip`/`unrar` archive extraction, SQLite metadata indexing, native OS notifications, and direct HTTP downloads without shipping Chromium IPC workarounds.
+  - Tauri 2 capability-based ACL (`capabilities/default.json`) strictly scopes filesystem, dialog, notification, and HTTP permissions.
+
+### Shared `core/` Modules vs Platform-Specific Layers
+- **Shared `core/` (Browser ES Modules + `window.PanelCore` + Node `node:test`)**:
+  - `core/tokens.css` & `core/tokens.js`: Exact parity with Android `DesignTokens.kt`, `Color.kt`, and `Type.kt` (Dark `#0E0E11`/`#17171C`/`#222229`/`#E53935`, AMOLED `#000000`, Light `#F6F6F8`/`#FFFFFF`/`#ECEBEF`/`#C62828`, Plus Jakarta Sans 22/16/14/12px weights 400/600, JetBrains Mono 11px, 4/8/12/16/24/32px spacing, 8/12/20/9999px radii, 160/220ms motion, publisher badge colors).
+  - `core/file-validation.js`: Strict `.cbz`/`.cbr`/`.zip`/`.pdf` extension allowlist, magic-byte inspection (`PK`, `Rar!`, `%PDF-`), and filename sanitization.
+  - `core/archive.js`: ZIP/CBZ EOCD & Central Directory parser, `ComicInfo.xml` metadata parser, natural comic page sorting, and image MIME detection.
+  - `core/metadata.js`: Filename cleanup (`cleanComicFileName`), lookup query builder (`buildComicLookupQuery`), structured filename parsing, and catalog matching.
+  - `core/progress.js`: Storage abstraction preserving all existing `localStorage` keys (`marvel_roadmap_read_v1`, `marvel_roadmap_bookmarks_v1`, `panel_reader_history_v1`, `panel_custom_lists_v1`, etc.).
+  - `core/sync.js`: Versioned JSON backup/sync (`version: 2`, backwards-compatible with v1 arrays and objects).
+  - `core/ui-components.js`: Reusable XSS-safe renderers (`PanelCoverCard`, `PanelSectionHeader`, `PanelChip`, `PanelButton`, `PanelEmptyState`, `PanelErrorState`, `PanelSkeleton`, `PanelSidePanel`, `PanelToast`).
+- **Web Platform Layer**:
+  - `core/worker/archive-worker.js` for non-blocking CBZ/ZIP extraction & page caching.
+  - IndexedDB + File System Access API (`showDirectoryPicker`) for persisted local folders and offline cover/page cache.
+- **Desktop Platform Layer (`src-tauri/`)**:
+  - Rust SQLite library/progress index, native file dialogs & folder watcher, `notify` / `tauri-plugin-notification` download alerts, `reqwest` streaming comic downloader with strict extension & magic-byte validation, and native `.cbz`/`.cbr` page extraction commands.
+
+### Dependency Policy
+- **Web**: Zero heavy frontend frameworks or bundlers (no React, Vite, Webpack, Tailwind, or runtime npm dependencies). `@tauri-apps/cli` (`^2.x`) is the sole `devDependency` in `package.json`.
+- **Rust (`src-tauri/Cargo.toml`)**: Only justified, minimal crates — `tauri`, `tauri-plugin-dialog`, `tauri-plugin-fs`, `tauri-plugin-notification`, `serde`/`serde_json`, `tokio`, `reqwest` (streaming downloads), `rusqlite` (fast local library index), and `zip` (native CBZ/ZIP extraction).
+
+### Hard Constraints
+1. **No Hardcoded Download Sources**: `BUILT_IN_SOURCES` (`getcomics`, `comics_codes`) MUST be removed completely. Users manage only their own explicitly added custom sources (and optional read-only encyclopedia/wiki DB links).
+2. **Strict File Allowlist**: Only `.cbz`, `.cbr`, `.zip`, and `.pdf` are accepted across imports, folder scans, and downloads; `.exe`, `.apk`, `.sh`, `.html`, scripts, and mismatched magic-byte files are rejected.
+3. **Backwards-Compatible Storage & Sync v2**: All existing `localStorage` keys remain intact; sync export emits `version: 2` while retaining top-level v1 keys (`readIds`, `bookmarks`, `customSources`, `customLists`) and importing v1 arrays, v1 objects, and v2 objects seamlessly.
+
+### Web & Desktop Changelog
+- **Stage 1 (Shared Design Tokens, Core Modules & Standardized UI Components)**:
+  - Added `package.json` (`build:web`, `test`, `tauri` scripts; `@tauri-apps/cli` devDependency), `scripts/build-web.mjs` (`dist/` bundler), `manifest.webmanifest`, and `sw.js`.
+  - Added `core/tokens.css` and `core/tokens.js` matching Android `DesignTokens.kt`, `Color.kt`, and `Type.kt`.
+  - Added shared browser ESM / `window.PanelCore` / Node modules: `core/file-validation.js`, `core/archive.js`, `core/metadata.js`, `core/progress.js`, `core/sync.js`, `core/ui-components.js`, and `core/index.js`.
+  - Added `tests/core.test.mjs` (`node:test`) covering tokens, strict allowlist/magic-byte validation, ZIP/CBZ & `ComicInfo.xml` parsing, filename-to-catalog matching, progress store & streak tracking, v1/v2 sync round-trips, and UI component rendering (7/7 passing).

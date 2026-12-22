@@ -1,0 +1,15 @@
+{
+  "name": "panel",
+  "version": "0.3.0",
+  "private": true,
+  "description": "Panel — Comic Book Home, Guides & Reader for Web and Desktop",
+  "type": "module",
+  "scripts": {
+    "build:web": "node scripts/build-web.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.5.0"
+  }
+}
