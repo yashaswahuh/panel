@@ -7,6 +7,7 @@
   <link rel="icon" type="image/png" href="favicon.png" />
   <link rel="apple-touch-icon" href="favicon.png" />
   <link rel="manifest" href="manifest.webmanifest" />
+  <meta name="theme-color" content="#0E0E11" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -369,7 +370,7 @@
           </div>
 
           <input id="reader-folder-input" type="file" webkitdirectory directory multiple class="sr-only" />
-          <input id="reader-file-input" type="file" accept=".cbz,.cbr,.zip,.pdf,image/*" multiple class="sr-only" />
+          <input id="reader-file-input" type="file" accept=".cbz,.cbr,.zip,.pdf" multiple class="sr-only" />
 
           <div id="reader-comics-pane">
             <div id="lib-stats-strip" class="lib-stats-strip" aria-label="Library statistics">
@@ -847,6 +848,7 @@
         <select id="reader-fit-select" class="select-pill" aria-label="Fit mode">
           <option value="fit-screen">Fit Screen</option>
           <option value="fit-width">Fit Width</option>
+          <option value="fit-height">Fit Height</option>
           <option value="original">Original</option>
         </select>
         <select id="reader-bg-select" class="select-pill" aria-label="Background theme">
@@ -869,6 +871,13 @@
     </header>
 
     <div id="reader-stage" class="reader-stage"></div>
+
+    <div id="reader-hud-toast" class="reader-hud-toast hidden" aria-live="polite"></div>
+    <div id="reader-scrubber-preview" class="reader-scrubber-preview hidden">
+      <img id="reader-scrubber-preview-img" alt="" />
+      <span id="reader-scrubber-preview-label"></span>
+    </div>
+    <div id="reader-grid-overlay" class="reader-grid-overlay hidden" role="dialog" aria-label="All pages"></div>
 
     <div id="reader-thumbs-bar" class="reader-thumbs-bar hidden"></div>
 

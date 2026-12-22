@@ -16,5 +16,16 @@
       "type": "image/png",
       "purpose": "any maskable"
     }
+  ],
+  "file_handlers": [
+    {
+      "action": "./",
+      "accept": {
+        "application/vnd.comicbook+zip": [".cbz"],
+        "application/vnd.comicbook-rar": [".cbr"],
+        "application/zip": [".zip"],
+        "application/pdf": [".pdf"]
+      }
+    }
   ]
 }

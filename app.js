@@ -3503,3 +3503,9 @@ if (window.PanelReader) {
 }
 
 if (!userProfile.onboardingCompleted) openOnboarding();
+
+if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol) && !window.__TAURI_INTERNALS__) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}

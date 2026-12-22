@@ -432,3 +432,19 @@ test('ui-components render standardized XSS-safe HTML and attach to globalThis.P
   assert.equal(typeof globalThis.PanelCore.exportSyncPayload, 'function');
   assert.equal(typeof globalThis.PanelCore.PanelCoverCard, 'function');
 });
+
+test('PWA manifest file_handlers and service worker shell assets are properly configured', () => {
+  const manifestRaw = fs.readFileSync(path.join(ROOT_DIR, 'manifest.webmanifest'), 'utf8');
+  const manifest = JSON.parse(manifestRaw);
+  assert.ok(Array.isArray(manifest.file_handlers) && manifest.file_handlers.length > 0);
+  const handler = manifest.file_handlers[0];
+  assert.equal(handler.action, './');
+  const acceptedExts = Object.values(handler.accept || {}).flat();
+  for (const ext of ['.cbz', '.cbr', '.zip', '.pdf']) {
+    assert.ok(acceptedExts.includes(ext), `Expected manifest file_handlers to accept ${ext}`);
+  }
+
+  const swSrc = fs.readFileSync(path.join(ROOT_DIR, 'sw.js'), 'utf8');
+  assert.ok(swSrc.includes("panel-shell-v2"));
+  assert.ok(swSrc.includes('./core/worker/archive-worker.js'));
+});

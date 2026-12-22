@@ -1,4 +1,4 @@
-const CACHE_NAME = 'panel-shell-v1';
+const CACHE_NAME = 'panel-shell-v2';
 
 const SHELL_ASSETS = [
   './',
@@ -18,6 +18,7 @@ const SHELL_ASSETS = [
   './core/sync.js',
   './core/ui-components.js',
   './core/index.js',
+  './core/worker/archive-worker.js',
 ];
 
 self.addEventListener('install', (event) => {
