@@ -101,3 +101,7 @@
   - Added `core/tokens.css` and `core/tokens.js` matching Android `DesignTokens.kt`, `Color.kt`, and `Type.kt`.
   - Added shared browser ESM / `window.PanelCore` / Node modules: `core/file-validation.js`, `core/archive.js`, `core/metadata.js`, `core/progress.js`, `core/sync.js`, `core/ui-components.js`, and `core/index.js`.
   - Added `tests/core.test.mjs` (`node:test`) covering tokens, strict allowlist/magic-byte validation, ZIP/CBZ & `ComicInfo.xml` parsing, filename-to-catalog matching, progress store & streak tracking, v1/v2 sync round-trips, and UI component rendering (7/7 passing).
+- **Stage 2 (Responsive Web UI Redesign Matching Android Panel)**:
+  - Updated `index.html`, `styles.css`, and `app.js` to load `core/tokens.css` and `core/index.js` ES modules, mapping theme variables to `--panel-*` tokens and exposing `window.PanelCore`.
+  - Implemented responsive shell (`<600px` opaque bottom nav + slim top bar without theme toggle; `600–1024px` left nav rail + 3–5 column grids; `>1024px` persistent left sidebar, `1400px` max-width, 6–8 column grids, `440px` right slide-over detail panels).
+  - Redesigned Home, Releases, Search, Guide, Library, and Settings screens to match Android Panel, added Settings > Library & Storage, removed `BUILT_IN_SOURCES` completely (`[]`), added empty state + source help dialog, and wired v2 sync & keyboard shortcuts.
