@@ -9,16 +9,20 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/yashaswahuh/panel/releases/latest"><strong>Download Android (v1.0.0)</strong></a>
-  &nbsp;&middot;&nbsp;
-  <a href="https://yashaswahuh.github.io/panel/"><strong>Open Web App</strong></a>
-  &nbsp;&middot;&nbsp;
-  <a href="https://github.com/yashaswahuh/panel/releases"><strong>Windows Desktop (Preview)</strong></a>
+  <a href="https://github.com/yashaswahuh/panel/releases/latest">
+    <img src="https://img.shields.io/badge/Android-v1.0.0-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Download Android (v1.0.0)" />
+  </a>
+  <a href="https://yashaswahuh.github.io/panel/">
+    <img src="https://img.shields.io/badge/Web_App-Open_PWA-4285F4?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Open Web App" />
+  </a>
+  <a href="https://github.com/yashaswahuh/panel/releases/tag/v0.3.2-beta.1">
+    <img src="https://img.shields.io/badge/Windows-v0.3.2--beta.1-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows Desktop (v0.3.2-beta.1)" />
+  </a>
 </p>
 
 <p align="center">
   <a href="https://rookieenough.github.io/Orion-Data/app/?id=panel">
-    <img src="https://raw.githubusercontent.com/RookieEnough/Orion-Store/main/assets/orion-badge.png" alt="Get it on Orion Store" />
+    <img src="https://raw.githubusercontent.com/RookieEnough/Orion-Store/main/assets/orion-badge.png" alt="Get it on Orion Store" height="44" />
   </a>
 </p>
 
