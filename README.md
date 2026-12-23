@@ -24,6 +24,10 @@
   <a href="https://rookieenough.github.io/Orion-Data/app/?id=panel">
     <img src="https://raw.githubusercontent.com/RookieEnough/Orion-Store/main/assets/orion-badge.png" alt="Get it on Orion Store" height="44" />
   </a>
+  &nbsp;
+  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.yashaswahuh.panel%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Fyashaswahuh%2Fpanel%22%2C%22author%22%3A%22yashaswahuh%22%2C%22name%22%3A%22Panel%22%7D">
+    <img src="assets/badge_obtainium.png" alt="Get it on Obtainium" height="44" />
+  </a>
 </p>
 
 ---

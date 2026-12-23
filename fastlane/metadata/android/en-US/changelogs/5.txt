@@ -1,0 +1,5 @@
+- Initial v1.0.0 Android release
+- Offline .cbz, .cbr, .zip, and .pdf comic reader with Single, Double Spread, Manga (RTL), and Webtoon modes
+- Curated reading guides across Marvel, DC, Image, Dark Horse, and IDW
+- Monthly releases tracker and live comic database lookup
+- Local folder scanning, built-in downloader, and JSON sync with Web and Desktop

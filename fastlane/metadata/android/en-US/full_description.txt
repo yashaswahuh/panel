@@ -1,0 +1,8 @@
+Panel is an open-source comic book reader, reading guide tracker, and local library manager with no ads, accounts, or telemetry.
+
+Features:
+- Offline comic reader: Read .cbz, .cbr, .zip, and .pdf files with Single Page, Double Spread, Manga (RTL), and Vertical Webtoon layouts, Fit Screen/Width/Height/Original scaling, page grid, bookmarks, and image filters.
+- Curated reading guides & roadmaps: Follow reading orders across Marvel, DC, Image, Dark Horse, and IDW, track read issues, bookmark stops, and filter by era or essential issues.
+- Monthly releases & comic lookup: Browse monthly comic releases and search live comic databases (Marvel Database, DC Database, League of Comic Geeks, Grand Comics Database, and Wikipedia).
+- Local library: Material 3 (Jetpack Compose) interface with local folder scanning, built-in comic downloader, and offline avatars.
+- Cross-platform JSON sync: Export and import reading progress, bookmarks, custom lists, and preferences as a single JSON file across Android, Web (PWA), and Windows Desktop.
