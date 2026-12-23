@@ -16,6 +16,12 @@
   <a href="https://github.com/yashaswahuh/panel/releases"><strong>Windows Desktop (Preview)</strong></a>
 </p>
 
+<p align="center">
+  <a href="https://rookieenough.github.io/Orion-Data/app/?id=panel">
+    <img src="https://raw.githubusercontent.com/RookieEnough/Orion-Store/main/assets/orion-badge.png" alt="Get it on Orion Store" />
+  </a>
+</p>
+
 ---
 
 ## Screenshots
