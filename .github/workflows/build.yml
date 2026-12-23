@@ -32,7 +32,7 @@ jobs:
           path: dist/
 
   android-apk:
-    name: Android APK
+    name: Android Prod APK
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -41,10 +41,7 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
-      - name: Run unit tests & build Debug APK
-        working-directory: android
-        run: ./gradlew testDebugUnitTest assembleDebug --no-daemon
-      - name: Build signed Release APK (if keystore configured)
+      - name: Run unit tests & build signed Prod APK
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
@@ -52,28 +49,30 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         working-directory: android
         run: |
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > earth616-release.jks
-            cat <<EOF > keystore.properties
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "ERROR: ANDROID_KEYSTORE_BASE64 secret is required for production Android builds."
+            exit 1
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > earth616-release.jks
+          cat <<EOF > keystore.properties
           storeFile=earth616-release.jks
           storePassword=$ANDROID_STORE_PASSWORD
           keyAlias=$ANDROID_KEY_ALIAS
           keyPassword=$ANDROID_KEY_PASSWORD
           EOF
-            ./gradlew assembleRelease --no-daemon
-            rm -f earth616-release.jks keystore.properties
-          else
-            echo "ANDROID_KEYSTORE_BASE64 secret not set; skipping signed release APK."
-          fi
+          ./gradlew testDebugUnitTest assembleRelease --no-daemon
+          rm -f earth616-release.jks keystore.properties
+          VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
+          APK_SRC=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
+          mkdir -p dist-apk
+          cp "$APK_SRC" "dist-apk/panel-${VERSION}.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: panel-android-apk
-          path: |
-            android/app/build/outputs/apk/debug/*.apk
-            android/app/build/outputs/apk/release/*.apk
+          path: android/dist-apk/panel-*.apk
 
   desktop-windows:
-    name: Windows Desktop (MSI & Portable)
+    name: Windows Desktop (Installer, Portable, EXE)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -87,21 +86,28 @@ jobs:
           workspaces: src-tauri
       - run: npm ci
       - run: cargo test --manifest-path src-tauri/Cargo.toml --lib
-      - run: npx tauri build --bundles msi
-      - name: Package Portable Executable
+      - run: npx tauri build --bundles msi,nsis
+      - name: Name & Package Desktop Artifacts
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist-portable | Out-Null
-          Copy-Item src-tauri/target/release/panel.exe dist-portable/Panel.exe
-          Compress-Archive -Path dist-portable/Panel.exe -DestinationPath Panel-windows-x64-portable.zip -Force
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $isPre = ("${{ github.ref }}" -like "refs/tags/*-*" -or "${{ github.ref }}" -eq "refs/heads/desktop")
+          $prefix = if ($isPre) { "Panel-$version-prerelease" } else { "Panel-$version" }
+          New-Item -ItemType Directory -Force -Path dist-desktop | Out-Null
+
+          $nsis = Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($nsis) { Copy-Item $nsis.FullName "dist-desktop/$prefix-installer.exe" }
+
+          $msi = Get-ChildItem src-tauri/target/release/bundle/msi/*.msi -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($msi) { Copy-Item $msi.FullName "dist-desktop/$prefix-installer.msi" }
+
+          Copy-Item src-tauri/target/release/panel.exe "dist-desktop/$prefix-exe.exe"
+          Compress-Archive -Path "dist-desktop/$prefix-exe.exe" -DestinationPath "dist-desktop/$prefix-portable.zip" -Force
+          Get-ChildItem dist-desktop | Select-Object Name, Length
       - uses: actions/upload-artifact@v4
         with:
-          name: panel-desktop-msi
-          path: src-tauri/target/release/bundle/msi/*.msi
-      - uses: actions/upload-artifact@v4
-        with:
-          name: panel-desktop-portable
-          path: Panel-windows-x64-portable.zip
+          name: panel-desktop-windows
+          path: dist-desktop/*
 
   release:
     name: Publish GitHub Release
@@ -116,6 +122,5 @@ jobs:
         with:
           prerelease: ${{ contains(github.ref, '-') }}
           files: |
-            artifacts/panel-android-apk/**/*.apk
-            artifacts/panel-desktop-msi/*.msi
-            artifacts/panel-desktop-portable/*.zip
+            artifacts/panel-android-apk/*.apk
+            artifacts/panel-desktop-windows/*

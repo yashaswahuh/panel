@@ -1,56 +1,74 @@
-# Panel — Comic Book Home, Guides & Reader
+<p align="center">
+  <img src="src-tauri/icons/128x128.png" alt="Panel icon" width="96" height="96" />
+</p>
 
-**Panel** is a unified comic reading companion across **Web (PWA)**, **Windows Desktop (Tauri 2)**, and **Android (Jetpack Compose)**. Track essential reading roadmaps across Marvel, DC, Dark Horse, and Image, browse monthly releases and live comic databases, manage large local comic libraries, and read `.cbz`, `.zip`, and `.pdf` comics offline.
+<h1 align="center">Panel</h1>
 
-## Features
+<p align="center">
+  Open-source comic book reader, reading guide tracker, and library manager for Android, Web, and Windows.
+</p>
 
-- **Unified Design System**: Near-black dark palette (`#0E0E11` / `#17171C` / `#222229`), AMOLED pure-black mode, crisp paper light mode, crimson & custom accent themes, `Plus Jakarta Sans` + `JetBrains Mono` typography (`core/tokens.css`, `core/tokens.js`).
-- **Guides, Releases & Search**: Interactive multi-universe reading roadmaps with starter tracks and skip notes, monthly release tracker, and live encyclopedia/database lookup.
-- **Web PWA & Reader**:
-  - Offline-capable PWA (`manifest.webmanifest`, `sw.js`) with `.cbz`/`.cbr`/`.zip`/`.pdf` file handling (`launchQueue`).
-  - Off-thread CBZ/ZIP extraction + `ComicInfo.xml` parsing via Web Worker (`core/worker/archive-worker.js`).
-  - `IndexedDB` (`panel_idb_v1`) progress/archive/thumbnail persistence, File System Access API folder picking, auto-hiding HUD, RTL/LTR/Double/Vertical modes, scrubber thumbnail preview, and page grid (`G`).
-- **Desktop App (Tauri 2 + Rust)**:
-  - Native Windows installer (`.msi`) reusing `dist/` via WebView2 with persistent window state, native menus, single-instance file associations, `Ctrl+K` Command Palette, and optional System Tray (`Continue Reading` / `Open Library`).
-  - **SQLite Library (`panel_library.db`)**: Incremental folder scanner & live `notify` watcher, background cover thumbnail extractor (`panel-asset` custom protocol), virtualized 10,000+ cover grid, sortable table view, Cover Flow carousel, series grouping, smart filters, single/bulk SQLite metadata editor, drag-and-drop reading lists, and duplicate review.
-  - **Desktop Reader**: 128 MB LRU page streaming cache, multi-tab reading bar, middle-click drag pan, 2.2x magnifier loupe (`Z`), image filters quick panel (`E`: brightness, contrast, gamma, sharpen, auto-crop white margins, invert, grayscale), Info side panel (`I`), bookmarks (`B`), adjacent issue navigation (`[` / `]`), and rebindable keyboard shortcuts (`?`).
-  - **Downloads Manager**: `reqwest` queue with strict `.cbz`/`.cbr`/`.zip`/`.pdf` allowlist, magic-byte header verification, `.part` resume, and automatic library indexing.
-- **Cross-Platform Sync v2**: Versioned JSON export/import (`version: 2`, backwards-compatible with v1 arrays/objects) across Web, Desktop, and Android.
-- **Privacy & Safety**: Zero hardcoded download sources; strict `.cbz`/`.cbr`/`.zip`/`.pdf` file allowlist and magic-byte validation everywhere.
+<p align="center">
+  <a href="https://github.com/yashaswahuh/panel/releases/latest"><strong>Download Android (v1.0.0)</strong></a>
+  &nbsp;&middot;&nbsp;
+  <a href="https://yashaswahuh.github.io/panel/"><strong>Open Web App</strong></a>
+  &nbsp;&middot;&nbsp;
+  <a href="https://github.com/yashaswahuh/panel/releases"><strong>Windows Desktop (Preview)</strong></a>
+</p>
 
-## Build & Run Commands
+---
 
-### Web & Tests
+## Screenshots
+
+<p align="center">
+  <img src="screenshots/android-home.png" alt="Panel Home screen" width="23%" />
+  <img src="screenshots/android-releases.png" alt="Panel Monthly Releases" width="23%" />
+  <img src="screenshots/android-guides.png" alt="Panel Reading Guides" width="23%" />
+  <img src="screenshots/android-library.png" alt="Panel Local Library" width="23%" />
+</p>
+
+## What Panel does
+
+- **Reading guides & roadmaps**: Follow curated reading orders across Marvel, DC, Image, Dark Horse, and IDW, track what you have read, bookmark issues, and filter by era or essential stops.
+- **Monthly releases & lookup**: Check new comic releases by month and search live comic databases (Marvel Database, DC Database, League of Comic Geeks, Grand Comics Database, Wikipedia).
+- **Offline comic reader**: Read `.cbz`, `.cbr`, `.zip`, and `.pdf` files with Single, Double Spread, Manga (RTL), and Vertical Webtoon layouts, Fit Screen/Width/Height/Original scaling, bookmarks, page grid, and image filters.
+- **Local library**:
+  - **Android**: Jetpack Compose app with folder scanning, built-in comic downloader, offline avatars, and Material 3 theming.
+  - **Web (PWA)**: Works offline in the browser, reads local folders lazily without uploading files, and parses archives in a Web Worker.
+  - **Windows Desktop (Preview)**: Tauri 2 + Rust app with a SQLite library (`panel_library.db`), folder watcher, background cover extraction, multi-tab reader, magnifier loupe, custom shortcuts, and a built-in download manager.
+- **Sync between devices**: Export and import your reading progress, bookmarks, custom lists, and preferences as a single JSON file across Android, Web, and Desktop.
+
+## Branches
+
+- `main`: Full repository (Android, Web, Desktop, and shared core)
+- `web`: Web app / PWA deployment branch
+- `desktop`: Windows desktop preview branch
+
+## Building locally
+
+### Web & tests
 
 ```powershell
-# Install dev dependencies (@tauri-apps/cli)
 npm install
-
-# Bundle web assets into dist/
 npm run build:web
-
-# Run unit and smoke tests (node:test)
 npm test
 ```
 
-### Desktop (Tauri 2 — Windows)
+### Android (production APK)
 
-Prerequisites: Rust (`rustc`/`cargo`), Visual Studio Build Tools, WebView2, and WiX Toolset v3.14 (for `.msi` packaging).
-
-```powershell
-# Run desktop app in development mode
-npx tauri dev
-
-# Run Rust backend unit tests
-cargo test --manifest-path src-tauri/Cargo.toml
-
-# Build production executable and .msi installer
-npx tauri build
-```
-
-### Android
+Requires JDK 17 and `android/keystore.properties` pointing to your release keystore.
 
 ```powershell
 cd android
-.\gradlew.bat :app:assembleRelease
+.\gradlew.bat assembleRelease
+```
+
+### Windows Desktop (Tauri 2)
+
+Requires Rust, Visual Studio Build Tools, WebView2, and WiX Toolset (for `.msi`).
+
+```powershell
+npx tauri dev
+cargo test --manifest-path src-tauri/Cargo.toml --lib
+npx tauri build --bundles msi,nsis
 ```

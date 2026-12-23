@@ -64,6 +64,10 @@ kotlin {
   jvmToolchain(17)
 }
 
+base {
+  archivesName.set("panel-${android.defaultConfig.versionName}")
+}
+
 dependencies {
   val composeBom = platform(libs.androidx.compose.bom)
   implementation(composeBom)
