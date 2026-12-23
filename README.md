@@ -21,10 +21,11 @@
 ## Screenshots
 
 <p align="center">
-  <img src="screenshots/android-home.png" alt="Panel Home screen" width="23%" />
-  <img src="screenshots/android-releases.png" alt="Panel Monthly Releases" width="23%" />
-  <img src="screenshots/android-guides.png" alt="Panel Reading Guides" width="23%" />
-  <img src="screenshots/android-library.png" alt="Panel Local Library" width="23%" />
+  <img src="screenshots/android-home.png" alt="Panel Home screen" width="18%" />
+  <img src="screenshots/android-reader.png" alt="Panel Comic Reader" width="18%" />
+  <img src="screenshots/android-releases.png" alt="Panel Monthly Releases" width="18%" />
+  <img src="screenshots/android-guides.png" alt="Panel Reading Guides" width="18%" />
+  <img src="screenshots/android-library.png" alt="Panel Local Library" width="18%" />
 </p>
 
 ## What Panel does
