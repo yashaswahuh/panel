@@ -86,6 +86,7 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
+      - run: npm run build:web
       - run: cargo test --manifest-path src-tauri/Cargo.toml --lib
       - run: npx tauri build --bundles msi,nsis
       - name: Name & Package Desktop Artifacts
