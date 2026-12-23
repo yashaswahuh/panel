@@ -60,6 +60,7 @@ jobs:
           keyAlias=$ANDROID_KEY_ALIAS
           keyPassword=$ANDROID_KEY_PASSWORD
           EOF
+          chmod +x ./gradlew
           ./gradlew testDebugUnitTest assembleRelease --no-daemon
           rm -f earth616-release.jks keystore.properties
           VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
