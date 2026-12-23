@@ -39,12 +39,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -726,6 +729,12 @@ private fun Earth616App(
         }
     }
 
+    var autoCheckUpdates by remember { mutableStateOf(store.loadAutoCheckUpdates()) }
+    var includePrereleases by remember { mutableStateOf(store.loadIncludePrereleases()) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
+    val availableAppUpdate by AppUpdater.availableUpdate.collectAsState()
+    val appUpdateDlState by AppUpdater.downloadState.collectAsState()
+
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             val referencedPaths = library.map { it.filePath }.toSet()
@@ -738,6 +747,13 @@ private fun Earth616App(
         }
         if (comicsFolders.isNotEmpty()) refreshAllFolders(comicsFolders, showFeedback = false)
         else enrichEntriesMetadata(library)
+        if (autoCheckUpdates) {
+            val currentVer = AppUpdater.getCurrentVersionName(context)
+            val res = AppUpdater.checkForUpdates(currentVer, includePrereleases)
+            if (res.getOrNull() != null) {
+                showUpdateDialog = true
+            }
+        }
     }
 
     LaunchedEffect(initialComicUri) {
@@ -1067,6 +1083,16 @@ private fun Earth616App(
                             store.saveReadIds(emptySet())
                             store.saveBookmarks(emptySet())
                             scope.launch { snackbar.showSnackbar("All checkmarks & bookmarks cleared") }
+                        },
+                        autoCheckUpdates = autoCheckUpdates,
+                        includePrereleases = includePrereleases,
+                        onToggleAutoCheckUpdates = { enabled ->
+                            autoCheckUpdates = enabled
+                            store.saveAutoCheckUpdates(enabled)
+                        },
+                        onToggleIncludePrereleases = { enabled ->
+                            includePrereleases = enabled
+                            store.saveIncludePrereleases(enabled)
                         },
                         onCloseSettings = { showSettings = false },
                     )
@@ -1611,6 +1637,110 @@ private fun Earth616App(
                 }
             },
             confirmButton = {},
+        )
+    }
+
+    if (showUpdateDialog && availableAppUpdate != null) {
+        val upd = availableAppUpdate!!
+        AlertDialog(
+            onDismissRequest = { showUpdateDialog = false },
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        "Update Available · ${upd.tagName}",
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (upd.isPrerelease) {
+                        Surface(
+                            shape = PanelShapes.chip,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                        ) {
+                            Text(
+                                "Beta",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(PanelSpacing.sm)) {
+                    Text(
+                        "v${upd.currentVersion} -> v${upd.latestVersion}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        upd.changelog,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp)
+                            .verticalScroll(rememberScrollState()),
+                    )
+                    when (val dl = appUpdateDlState) {
+                        is UpdateDownloadState.Downloading -> {
+                            LinearProgressIndicator(
+                                progress = { (dl.progress / 100f).coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text(
+                                "Downloading... ${dl.progress}%",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        is UpdateDownloadState.Error -> {
+                            Text(
+                                "Download failed: ${dl.message}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        is UpdateDownloadState.Ready -> {
+                            Text(
+                                "Downloaded! Opening installer...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        UpdateDownloadState.Idle -> {}
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val dl = appUpdateDlState
+                        if (dl is UpdateDownloadState.Ready && dl.file.exists()) {
+                            AppUpdater.installApk(context, dl.file)
+                        } else {
+                            AppUpdater.downloadAndInstall(context, upd)
+                        }
+                    },
+                    enabled = appUpdateDlState !is UpdateDownloadState.Downloading,
+                    shape = PanelShapes.chip,
+                ) {
+                    Text(
+                        when (val dl = appUpdateDlState) {
+                            is UpdateDownloadState.Downloading -> "Downloading (${dl.progress}%)..."
+                            is UpdateDownloadState.Ready -> "Install"
+                            else -> "Download"
+                        },
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUpdateDialog = false }) {
+                    Text("Later")
+                }
+            },
         )
     }
 

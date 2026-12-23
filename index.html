@@ -520,6 +520,15 @@
               <span>›</span>
             </button>
 
+            <button id="settings-hub-updates-tile" type="button" data-settings-nav="updates" class="settings-hub-tile desktop-only">
+              <span class="settings-hub-icon" aria-hidden="true">↻</span>
+              <div class="settings-hub-text">
+                <div class="settings-hub-title">Updates</div>
+                <div id="settings-hub-updates-sub" class="settings-hub-sub">Auto-check on launch · Prerelease opt-in</div>
+              </div>
+              <span>›</span>
+            </button>
+
             <button type="button" data-settings-nav="about" class="settings-hub-tile is-bottom">
               <span class="settings-hub-icon" aria-hidden="true">ℹ</span>
               <div class="settings-hub-text">
@@ -847,6 +856,53 @@
             </section>
           </div>
 
+          <!-- Subpage: Updates (Desktop) -->
+          <div id="settings-pane-updates" class="settings-grid hidden desktop-only">
+            <section class="settings-card settings-card-wide">
+              <div class="settings-card-head">
+                <div>
+                  <h3>App Updates</h3>
+                  <p id="desktop-update-status" class="a11y-desc">Current version: v0.3.2</p>
+                </div>
+                <button id="btn-desktop-check-updates" type="button" class="panel-btn panel-btn--secondary">Check for Updates</button>
+              </div>
+              <div class="a11y-stack">
+                <label class="a11y-toggle-row">
+                  <div>
+                    <div class="a11y-label">Check for updates on launch</div>
+                    <div class="a11y-desc">Automatically notify you when a new Panel release is available.</div>
+                  </div>
+                  <input id="desktop-update-auto-check" type="checkbox" class="a11y-check" checked />
+                </label>
+                <label class="a11y-toggle-row">
+                  <div>
+                    <div class="a11y-label">Opt in to Prereleases (Beta)</div>
+                    <div class="a11y-desc">Receive early desktop beta builds before stable releases.</div>
+                  </div>
+                  <input id="desktop-update-pre-check" type="checkbox" class="a11y-check" checked />
+                </label>
+              </div>
+            </section>
+
+            <section id="desktop-update-card" class="settings-card settings-card-wide hidden">
+              <div class="settings-card-head">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <h3 id="desktop-update-card-title">Update Available</h3>
+                  <span id="desktop-update-badge" class="source-badge is-dl hidden">Beta</span>
+                </div>
+                <p id="desktop-update-card-sub" class="a11y-desc"></p>
+              </div>
+              <pre id="desktop-update-changelog" style="margin:0;padding:12px;border-radius:10px;background:var(--panel-bg);border:1px solid var(--panel-outline-subtle);color:var(--panel-text-secondary);font-family:inherit;font-size:13px;line-height:1.5;white-space:pre-wrap;max-height:240px;overflow-y:auto;"></pre>
+              <div id="desktop-update-progress-wrap" class="hidden" style="display:flex;flex-direction:column;gap:6px;margin-top:10px;">
+                <div class="panel-progress-bar"><div id="desktop-update-progress-fill" class="panel-progress-fill" style="width:0%;"></div></div>
+                <div id="desktop-update-progress-text" class="a11y-desc">Downloading...</div>
+              </div>
+              <div class="modal-btn-group" style="margin-top:12px;">
+                <button id="btn-desktop-install-update" type="button" class="panel-btn panel-btn--primary">Download &amp; Install</button>
+              </div>
+            </section>
+          </div>
+
           <!-- Subpage: About -->
           <div id="settings-pane-about" class="settings-grid hidden">
             <section class="settings-card settings-card-wide">
@@ -934,6 +990,33 @@
         </button>
       </div>
       <div id="quiz-body"></div>
+    </div>
+  </div>
+
+  <!-- Desktop Update Available Modal -->
+  <div id="desktop-update-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="desktop-update-modal-title">
+    <div class="modal-dialog is-narrow">
+      <div class="modal-head">
+        <div>
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">
+            <p class="hero-kicker" style="margin:0;">Update Available</p>
+            <span id="desktop-update-modal-badge" class="source-badge is-dl hidden">Beta</span>
+          </div>
+          <h3 id="desktop-update-modal-title" class="modal-title">New version of Panel</h3>
+          <p id="desktop-update-modal-sub" class="a11y-desc" style="margin-top:2px;"></p>
+        </div>
+      </div>
+      <div class="a11y-stack">
+        <pre id="desktop-update-modal-changelog" style="margin:0;padding:12px;border-radius:10px;background:var(--panel-bg);border:1px solid var(--panel-outline-subtle);color:var(--panel-text-secondary);font-family:inherit;font-size:13px;line-height:1.5;white-space:pre-wrap;max-height:260px;overflow-y:auto;"></pre>
+        <div id="desktop-update-modal-progress-wrap" class="hidden" style="display:flex;flex-direction:column;gap:6px;">
+          <div class="panel-progress-bar"><div id="desktop-update-modal-progress-fill" class="panel-progress-fill" style="width:0%;"></div></div>
+          <div id="desktop-update-modal-progress-text" class="a11y-desc">Downloading...</div>
+        </div>
+        <div class="modal-btn-group" style="justify-content:flex-end;">
+          <button id="btn-update-modal-later" type="button" class="panel-btn panel-btn--secondary">Later</button>
+          <button id="btn-update-modal-download" type="button" class="panel-btn panel-btn--primary">Download</button>
+        </div>
+      </div>
     </div>
   </div>
 

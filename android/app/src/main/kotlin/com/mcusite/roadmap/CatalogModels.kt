@@ -1300,6 +1300,18 @@ class ProgressStore(context: Context) {
         prefs.edit().putString("selected_guide_id", id).apply()
     }
 
+    fun loadAutoCheckUpdates(): Boolean = prefs.getBoolean("auto_check_updates", true)
+
+    fun saveAutoCheckUpdates(enabled: Boolean) {
+        prefs.edit().putBoolean("auto_check_updates", enabled).apply()
+    }
+
+    fun loadIncludePrereleases(): Boolean = prefs.getBoolean("include_prereleases", false)
+
+    fun saveIncludePrereleases(enabled: Boolean) {
+        prefs.edit().putBoolean("include_prereleases", enabled).apply()
+    }
+
     fun saveCustomLists(lists: List<CustomReadingList>) {
         prefs.edit().putString("custom_lists_v1", customListsToJsonArray(lists).toString()).apply()
     }

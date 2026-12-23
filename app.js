@@ -3225,6 +3225,7 @@ const SETTINGS_TITLES = {
   sources: 'Sources & Databases',
   data: 'Data & Sync',
   desktop: 'Desktop & System Tray',
+  updates: 'Updates',
   about: 'About Panel',
 };
 
@@ -3301,6 +3302,7 @@ function openSettingsPage(pageId) {
     sources: document.getElementById('settings-pane-sources'),
     data: document.getElementById('settings-pane-data'),
     desktop: document.getElementById('settings-pane-desktop'),
+    updates: document.getElementById('settings-pane-updates'),
     about: document.getElementById('settings-pane-about'),
   };
   Object.keys(panes).forEach((k) => {

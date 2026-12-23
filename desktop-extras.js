@@ -24,9 +24,23 @@ export function initDesktopExtras({ PanelApp, store } = {}) {
   const startedToastIds = new Set();
   const openWhenDoneIds = new Set();
   const SAVED_DL_DIR_KEY = 'panel_desktop_dl_dir_v1';
+  const UPDATE_PREFS_KEY = 'panel_desktop_update_prefs_v1';
   const BLOCKED_EXT_RE = /\.(apk|exe|msi|sh|bat|cmd|js|vbs|ps1|jar|html|htm|php|py|dmg|bin|scr|pkg)([?#].*)?$/i;
 
   let desktopPrefs = { tray_enabled: false, scan_on_startup: true, auto_crop_default: false };
+  let updatePrefs = (() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(UPDATE_PREFS_KEY) || '{}') || {};
+      return {
+        autoCheck: raw.autoCheck !== false,
+        includePrerelease: raw.includePrerelease !== false,
+      };
+    } catch {
+      return { autoCheck: true, includePrerelease: true };
+    }
+  })();
+  let latestUpdateInfo = null;
+  let updateDownloading = false;
   let defaultDlDir = '';
   let customDlDir = (() => {
     try { return localStorage.getItem(SAVED_DL_DIR_KEY) || ''; } catch { return ''; }
@@ -398,6 +412,165 @@ export function initDesktopExtras({ PanelApp, store } = {}) {
     });
   }
 
+  function saveUpdatePrefs() {
+    try { localStorage.setItem(UPDATE_PREFS_KEY, JSON.stringify(updatePrefs)); } catch {}
+  }
+
+  function renderUpdateUI(info, errorMsg = null) {
+    const statusEl = document.getElementById('desktop-update-status');
+    const hubSub = document.getElementById('settings-hub-updates-sub');
+    const card = document.getElementById('desktop-update-card');
+    const cardTitle = document.getElementById('desktop-update-card-title');
+    const cardSub = document.getElementById('desktop-update-card-sub');
+    const cardBadge = document.getElementById('desktop-update-badge');
+    const cardLog = document.getElementById('desktop-update-changelog');
+
+    if (errorMsg) {
+      if (statusEl) statusEl.textContent = `Update check failed: ${errorMsg}`;
+      return;
+    }
+    if (!info) return;
+
+    if (info.available) {
+      if (statusEl) statusEl.textContent = `Update available: ${info.tag_name} (current: v${info.current_version})`;
+      if (hubSub) hubSub.textContent = `Update available: ${info.tag_name}`;
+      if (card) card.classList.remove('hidden');
+      if (cardTitle) cardTitle.textContent = info.title || info.tag_name;
+      if (cardSub) cardSub.textContent = `v${info.current_version} -> v${info.latest_version}${info.asset_name ? ` · ${info.asset_name}` : ''}`;
+      if (cardBadge) cardBadge.classList.toggle('hidden', !info.is_prerelease);
+      if (cardLog) cardLog.textContent = info.changelog || 'No changelog provided.';
+    } else {
+      if (statusEl) statusEl.textContent = `Up to date · Panel v${info.current_version}`;
+      if (hubSub) hubSub.textContent = `Up to date · v${info.current_version}`;
+      if (card) card.classList.add('hidden');
+    }
+  }
+
+  function openUpdateModal(info) {
+    if (!info || !info.available) return;
+    const modal = document.getElementById('desktop-update-modal');
+    if (!modal) return;
+    const titleEl = document.getElementById('desktop-update-modal-title');
+    const subEl = document.getElementById('desktop-update-modal-sub');
+    const badgeEl = document.getElementById('desktop-update-modal-badge');
+    const logEl = document.getElementById('desktop-update-modal-changelog');
+    if (titleEl) titleEl.textContent = info.title || `Panel ${info.tag_name}`;
+    if (subEl) subEl.textContent = `v${info.current_version} -> v${info.latest_version}${info.asset_size ? ` · ${formatBytes(info.asset_size)}` : ''}`;
+    if (badgeEl) badgeEl.classList.toggle('hidden', !info.is_prerelease);
+    if (logEl) logEl.textContent = info.changelog || 'No changelog provided.';
+    modal.classList.remove('hidden');
+  }
+
+  function closeUpdateModal() {
+    document.getElementById('desktop-update-modal')?.classList.add('hidden');
+  }
+
+  function setUpdateDownloadProgress({ status, progress = 0, bytes_downloaded = 0, total_bytes = null, error = null }) {
+    const wraps = [
+      document.getElementById('desktop-update-progress-wrap'),
+      document.getElementById('desktop-update-modal-progress-wrap'),
+    ];
+    const fills = [
+      document.getElementById('desktop-update-progress-fill'),
+      document.getElementById('desktop-update-modal-progress-fill'),
+    ];
+    const texts = [
+      document.getElementById('desktop-update-progress-text'),
+      document.getElementById('desktop-update-modal-progress-text'),
+    ];
+    const btns = [
+      document.getElementById('btn-desktop-install-update'),
+      document.getElementById('btn-update-modal-download'),
+    ];
+
+    wraps.forEach((w) => w?.classList.remove('hidden'));
+    fills.forEach((f) => { if (f) f.style.width = `${progress}%`; });
+
+    let msg = `Downloading update... ${progress}%`;
+    if (total_bytes) msg = `Downloading... ${formatBytes(bytes_downloaded)} / ${formatBytes(total_bytes)} (${progress}%)`;
+    if (status === 'completed') msg = 'Download complete. Launching installer...';
+    if (status === 'failed') msg = `Download failed: ${error || 'Unknown error'}`;
+    texts.forEach((t) => { if (t) t.textContent = msg; });
+
+    const busy = status === 'downloading';
+    updateDownloading = busy;
+    btns.forEach((b) => {
+      if (!b) return;
+      b.disabled = busy;
+      b.textContent = busy ? `Downloading (${progress}%)...` : (b.id === 'btn-update-modal-download' ? 'Download' : 'Download & Install');
+    });
+  }
+
+  async function startUpdateDownload() {
+    if (!latestUpdateInfo || !latestUpdateInfo.asset_url || updateDownloading) return;
+    setUpdateDownloadProgress({ status: 'downloading', progress: 0 });
+    try {
+      await invoke('updates_download_and_install', {
+        url: latestUpdateInfo.asset_url,
+        filename: latestUpdateInfo.asset_name || 'Panel-update-installer.exe',
+      });
+      toast('Installer launched. Follow prompts to finish updating.', 'success');
+    } catch (err) {
+      setUpdateDownloadProgress({ status: 'failed', error: String(err) });
+      toast(String(err) || 'Update download failed.', 'warning');
+    }
+  }
+
+  async function checkForDesktopUpdates({ showModal = false, notifyUpToDate = false } = {}) {
+    const checkBtn = document.getElementById('btn-desktop-check-updates');
+    if (checkBtn) {
+      checkBtn.disabled = true;
+      checkBtn.textContent = 'Checking...';
+    }
+    try {
+      const info = await invoke('updates_check', { include_prerelease: !!updatePrefs.includePrerelease });
+      latestUpdateInfo = info;
+      renderUpdateUI(info);
+      if (info?.available) {
+        if (showModal) openUpdateModal(info);
+      } else if (notifyUpToDate) {
+        toast(`Panel v${info?.current_version || '0.3.2'} is up to date.`, 'success');
+      }
+      return info;
+    } catch (err) {
+      renderUpdateUI(null, String(err));
+      if (notifyUpToDate) toast(`Could not check for updates: ${String(err)}`, 'warning');
+      return null;
+    } finally {
+      if (checkBtn) {
+        checkBtn.disabled = false;
+        checkBtn.textContent = 'Check for Updates';
+      }
+    }
+  }
+
+  function bindUpdateControls() {
+    const autoChk = document.getElementById('desktop-update-auto-check');
+    const preChk = document.getElementById('desktop-update-pre-check');
+    if (autoChk) {
+      autoChk.checked = !!updatePrefs.autoCheck;
+      autoChk.addEventListener('change', (e) => {
+        updatePrefs.autoCheck = !!e.target.checked;
+        saveUpdatePrefs();
+        toast(updatePrefs.autoCheck ? 'Auto update check enabled' : 'Auto update check disabled');
+      });
+    }
+    if (preChk) {
+      preChk.checked = !!updatePrefs.includePrerelease;
+      preChk.addEventListener('change', (e) => {
+        updatePrefs.includePrerelease = !!e.target.checked;
+        saveUpdatePrefs();
+        checkForDesktopUpdates({ showModal: false, notifyUpToDate: false });
+      });
+    }
+    document.getElementById('btn-desktop-check-updates')?.addEventListener('click', () => {
+      checkForDesktopUpdates({ showModal: false, notifyUpToDate: true });
+    });
+    document.getElementById('btn-desktop-install-update')?.addEventListener('click', () => startUpdateDownload());
+    document.getElementById('btn-update-modal-download')?.addEventListener('click', () => startUpdateDownload());
+    document.getElementById('btn-update-modal-later')?.addEventListener('click', () => closeUpdateModal());
+  }
+
   if (listen) {
     listen('panel://download-progress', (ev) => {
       const task = ev?.payload;
@@ -433,6 +606,10 @@ export function initDesktopExtras({ PanelApp, store } = {}) {
         openWhenDoneIds.delete(idStr);
         renderDownloadsList();
       }
+    }).catch(() => {});
+
+    listen('panel://update-progress', (ev) => {
+      if (ev?.payload) setUpdateDownloadProgress(ev.payload);
     }).catch(() => {});
 
     listen('panel://tray-action', async (ev) => {
@@ -518,7 +695,14 @@ export function initDesktopExtras({ PanelApp, store } = {}) {
   ensureSidebarDownloadsButton();
   ensureDownloadsPanel();
   bindDesktopPrefsControls();
+  bindUpdateControls();
   refreshDownloadsList();
+
+  if (updatePrefs.autoCheck) {
+    setTimeout(() => {
+      checkForDesktopUpdates({ showModal: true, notifyUpToDate: false });
+    }, 1500);
+  }
 
   invoke('downloads_get_default_dir')
     .then((dir) => {

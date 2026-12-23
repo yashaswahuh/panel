@@ -29,8 +29,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -59,6 +61,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -67,10 +70,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,9 +88,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mcusite.roadmap.AVATAR_PRESETS
 import com.mcusite.roadmap.A11ySettings
+import com.mcusite.roadmap.AppUpdater
 import com.mcusite.roadmap.COMIC_PUBLISHERS
 import com.mcusite.roadmap.ComicSource
 import com.mcusite.roadmap.LibraryFolder
+import com.mcusite.roadmap.UpdateDownloadState
 import com.mcusite.roadmap.UserProfile
 import com.mcusite.roadmap.copyAvatarToAppStorage
 import com.mcusite.roadmap.openUrl
@@ -94,6 +101,7 @@ import com.mcusite.roadmap.ui.theme.PanelMotion
 import com.mcusite.roadmap.ui.theme.PanelShapes
 import com.mcusite.roadmap.ui.theme.PanelSpacing
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
@@ -106,6 +114,7 @@ private enum class SettingsPage(val title: String) {
     Library("Library & Storage"),
     Sources("Sources & Databases"),
     Data("Data & Sync"),
+    Updates("Updates"),
     About("About"),
 }
 
@@ -164,9 +173,19 @@ fun SettingsScreen(
     onOpenSync: () -> Unit,
     onClearCache: () -> Unit,
     onResetProgress: () -> Unit,
+    autoCheckUpdates: Boolean = true,
+    includePrereleases: Boolean = false,
+    onToggleAutoCheckUpdates: (Boolean) -> Unit = {},
+    onToggleIncludePrereleases: (Boolean) -> Unit = {},
     onCloseSettings: () -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val currentVersionName = remember(context) { AppUpdater.getCurrentVersionName(context) }
+    val availableUpdate by AppUpdater.availableUpdate.collectAsState()
+    val checkingUpdate by AppUpdater.checking.collectAsState()
+    val updateError by AppUpdater.lastError.collectAsState()
+    val updateDownloadState by AppUpdater.downloadState.collectAsState()
     val reduceMotion = PanelMotion.rememberReduceMotion()
     var currentPage by remember { mutableStateOf(SettingsPage.Hub) }
     var showAddSourceDialog by remember { mutableStateOf(false) }
@@ -303,11 +322,21 @@ fun SettingsScreen(
                             )
                             SettingsDivider()
                         }
+                        item(key = "hub_updates") {
+                            SettingsNavRow(
+                                icon = Icons.Filled.Refresh,
+                                title = "Updates",
+                                value = availableUpdate?.let { "Update available: ${it.tagName}" }
+                                    ?: "Up to date · v$currentVersionName",
+                                onClick = { currentPage = SettingsPage.Updates },
+                            )
+                            SettingsDivider()
+                        }
                         item(key = "hub_about") {
                             SettingsNavRow(
                                 icon = Icons.Filled.Info,
                                 title = "About",
-                                value = "Panel v0.4.0",
+                                value = "Panel v$currentVersionName",
                                 onClick = { currentPage = SettingsPage.About },
                             )
                         }
@@ -787,6 +816,179 @@ fun SettingsScreen(
                                 titleColor = MaterialTheme.colorScheme.primary,
                                 onClick = { showResetConfirm = true },
                             )
+                        }
+                    }
+
+                    SettingsPage.Updates -> {
+                        item(key = "upd_controls") {
+                            Column(
+                                modifier = Modifier.padding(PanelSpacing.screenPadding),
+                                verticalArrangement = Arrangement.spacedBy(PanelSpacing.md),
+                            ) {
+                                Text(
+                                    text = availableUpdate?.let { "Update available: ${it.tagName} (current: v$currentVersionName)" }
+                                        ?: (updateError?.let { "Check failed: $it" } ?: "Up to date · Panel v$currentVersionName"),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (availableUpdate != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            AppUpdater.checkForUpdates(currentVersionName, includePrereleases)
+                                        }
+                                    },
+                                    enabled = !checkingUpdate,
+                                    shape = PanelShapes.chip,
+                                ) {
+                                    Text(if (checkingUpdate) "Checking..." else "Check for Updates")
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Check for updates on launch", style = MaterialTheme.typography.bodyMedium)
+                                        Text(
+                                            "Show a popup on startup when a newer Panel version is out",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = autoCheckUpdates,
+                                        onCheckedChange = onToggleAutoCheckUpdates,
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Opt in to Prereleases (Beta)", style = MaterialTheme.typography.bodyMedium)
+                                        Text(
+                                            "Include early beta APKs when checking for updates",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = includePrereleases,
+                                        onCheckedChange = { enabled ->
+                                            onToggleIncludePrereleases(enabled)
+                                            scope.launch {
+                                                AppUpdater.checkForUpdates(currentVersionName, enabled)
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        }
+
+                        availableUpdate?.let { upd ->
+                            item(key = "upd_card") {
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = PanelSpacing.screenPadding),
+                                    shape = PanelShapes.card,
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(PanelSpacing.md),
+                                        verticalArrangement = Arrangement.spacedBy(PanelSpacing.sm),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Text(
+                                                text = upd.title,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            if (upd.isPrerelease) {
+                                                Surface(
+                                                    shape = PanelShapes.chip,
+                                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                                ) {
+                                                    Text(
+                                                        "Beta",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Text(
+                                            text = "v${upd.currentVersion} -> v${upd.latestVersion} · ${upd.assetName}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Text(
+                                            text = upd.changelog,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(max = 220.dp)
+                                                .verticalScroll(rememberScrollState()),
+                                        )
+                                        when (val dl = updateDownloadState) {
+                                            is UpdateDownloadState.Downloading -> {
+                                                LinearProgressIndicator(
+                                                    progress = { (dl.progress / 100f).coerceIn(0f, 1f) },
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                )
+                                                Text(
+                                                    "Downloading... ${dl.progress}% (${formatBytes(dl.bytesDownloaded)})",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            is UpdateDownloadState.Error -> {
+                                                Text(
+                                                    "Download failed: ${dl.message}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.error,
+                                                )
+                                            }
+                                            is UpdateDownloadState.Ready -> {
+                                                Text(
+                                                    "Ready to install (${dl.file.name})",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                )
+                                            }
+                                            UpdateDownloadState.Idle -> {}
+                                        }
+                                        Button(
+                                            onClick = {
+                                                val dl = updateDownloadState
+                                                if (dl is UpdateDownloadState.Ready && dl.file.exists()) {
+                                                    AppUpdater.installApk(context, dl.file)
+                                                } else {
+                                                    AppUpdater.downloadAndInstall(context, upd)
+                                                }
+                                            },
+                                            enabled = updateDownloadState !is UpdateDownloadState.Downloading,
+                                            shape = PanelShapes.chip,
+                                        ) {
+                                            Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                when (val dl = updateDownloadState) {
+                                                    is UpdateDownloadState.Downloading -> "Downloading (${dl.progress}%)..."
+                                                    is UpdateDownloadState.Ready -> "Install Update"
+                                                    else -> "Download & Install"
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 

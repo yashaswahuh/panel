@@ -4,6 +4,7 @@ pub mod downloads;
 pub mod library;
 pub mod metadata;
 pub mod reader;
+pub mod updates;
 pub mod watcher;
 
 use covers::{
@@ -1239,6 +1240,20 @@ fn open_external_url(url: String) -> Result<(), String> {
 }
 
 #[tauri::command(rename_all = "snake_case")]
+async fn updates_check(include_prerelease: Option<bool>) -> Result<updates::UpdateInfo, String> {
+    updates::check_for_updates(include_prerelease.unwrap_or(false)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn updates_download_and_install(
+    app: AppHandle,
+    url: String,
+    filename: String,
+) -> Result<String, String> {
+    updates::download_and_launch_update(app, url, filename).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
 fn get_desktop_prefs(state: State<'_, DesktopPrefsState>) -> DesktopPrefs {
     state
         .0
@@ -1397,6 +1412,8 @@ pub fn run() {
             source_fetch_wp_search,
             source_fetch_page_html,
             open_external_url,
+            updates_check,
+            updates_download_and_install,
             get_desktop_prefs,
             set_desktop_prefs,
             set_tray_enabled,
