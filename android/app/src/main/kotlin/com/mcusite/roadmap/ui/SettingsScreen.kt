@@ -37,11 +37,13 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.Info
@@ -86,6 +88,7 @@ import com.mcusite.roadmap.ComicSource
 import com.mcusite.roadmap.LibraryFolder
 import com.mcusite.roadmap.UserProfile
 import com.mcusite.roadmap.copyAvatarToAppStorage
+import com.mcusite.roadmap.openUrl
 import com.mcusite.roadmap.ui.theme.PanelColors
 import com.mcusite.roadmap.ui.theme.PanelMotion
 import com.mcusite.roadmap.ui.theme.PanelShapes
@@ -792,8 +795,32 @@ fun SettingsScreen(
                             SettingsNavRow(
                                 icon = Icons.Filled.Info,
                                 title = "Panel",
-                                value = "Version 0.4.0 · Comic browser, downloader, and reader",
+                                value = "Version 1.0.0 · Comic browser, downloader, and reader",
                                 onClick = {},
+                            )
+                        }
+                        item(key = "about_desktop") {
+                            SettingsNavRow(
+                                icon = Icons.Filled.Download,
+                                title = "Panel for Windows (Desktop Preview)",
+                                value = "Download desktop installer from GitHub Releases",
+                                onClick = { openUrl(context, "https://github.com/yashaswahuh/panel/releases") },
+                            )
+                        }
+                        item(key = "about_web") {
+                            SettingsNavRow(
+                                icon = Icons.Filled.Public,
+                                title = "Panel Web App",
+                                value = "Open Panel in your browser",
+                                onClick = { openUrl(context, "https://yashaswahuh.github.io/panel/") },
+                            )
+                        }
+                        item(key = "about_github") {
+                            SettingsNavRow(
+                                icon = Icons.Filled.Code,
+                                title = "Source Code on GitHub",
+                                value = "github.com/yashaswahuh/panel",
+                                onClick = { openUrl(context, "https://github.com/yashaswahuh/panel") },
                             )
                         }
                     }

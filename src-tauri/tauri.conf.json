@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Panel",
-  "version": "0.3.0",
+  "version": "0.3.2",
   "identifier": "com.yashaswahuh.panel",
   "build": {
     "beforeBuildCommand": "npm run build:web",
@@ -18,6 +18,8 @@
         "minWidth": 760,
         "minHeight": 540,
         "resizable": true,
+        "decorations": false,
+        "shadow": true,
         "theme": "Dark"
       }
     ],

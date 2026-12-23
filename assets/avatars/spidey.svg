@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <radialGradient id="g-spidey" cx="50%" cy="38%" r="70%">
+      <stop offset="0%" stop-color="#d63a49"/>
+      <stop offset="100%" stop-color="#7c1622"/>
+    </radialGradient>
+  </defs>
+  <rect width="128" height="128" fill="url(#g-spidey)"/>
+  <g stroke="#1b090c" stroke-width="2" opacity="0.32" fill="none">
+    <circle cx="64" cy="64" r="24"/><circle cx="64" cy="64" r="44"/><circle cx="64" cy="64" r="64"/>
+    <line x1="64" y1="0" x2="64" y2="128"/><line x1="0" y1="64" x2="128" y2="64"/>
+    <line x1="18" y1="18" x2="110" y2="110"/><line x1="110" y1="18" x2="18" y2="110"/>
+  </g>
+  <path d="M30 48 C42 42 52 50 56 64 C44 68 32 62 30 48 Z" fill="#ffffff" stroke="#111116" stroke-width="4.5" stroke-linejoin="round"/>
+  <path d="M98 48 C86 42 76 50 72 64 C84 68 96 62 98 48 Z" fill="#ffffff" stroke="#111116" stroke-width="4.5" stroke-linejoin="round"/>
+  <g fill="#111116" opacity="0.9">
+    <ellipse cx="64" cy="94" rx="7" ry="10"/>
+    <circle cx="64" cy="80" r="4.5"/>
+    <path d="M58 84 C46 80 40 72 38 64 M70 84 C82 80 88 72 90 64 M57 90 C44 90 36 96 34 106 M71 90 C84 90 92 96 94 106 M58 98 C48 102 44 110 44 118 M70 98 C80 102 84 110 84 118" stroke="#111116" stroke-width="3" stroke-linecap="round" fill="none"/>
+  </g>
+</svg>

@@ -537,10 +537,9 @@ fun MilestoneDetailContent(
             )
 
             DbSourcesSection(
-                query = item.title.substringBefore("(").trim(),
-                dbSources = dbSources,
-                publisherId = publisherId,
-                onFeedback = onFeedback,
+                entryLinks = listOf(
+                    "Wikipedia" to (detail?.fullUrl ?: "https://en.wikipedia.org/wiki/${urlEnc(item.wiki)}"),
+                ),
             )
 
             OutlinedButton(
@@ -935,10 +934,7 @@ fun IssueDetailContent(
             )
 
             DbSourcesSection(
-                query = displayTitle,
-                dbSources = dbSources,
-                publisherId = effectivePub,
-                onFeedback = onFeedback,
+                entryLinks = listOf(openSourceLabel to externalUrl),
             )
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1058,14 +1054,11 @@ private fun IssueCollapsibleSection(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DbSourcesSection(
-    query: String,
-    dbSources: List<ComicSource>,
-    publisherId: String? = null,
-    onFeedback: (String) -> Unit,
+    entryLinks: List<Pair<String, String>>,
 ) {
     val context = LocalContext.current
-    val enabled = remember(dbSources, publisherId) { filterDbSourcesForPublisher(dbSources, publisherId) }
-    if (enabled.isEmpty()) return
+    val valid = remember(entryLinks) { entryLinks.filter { it.first.isNotBlank() && it.second.isNotBlank() } }
+    if (valid.isEmpty()) return
 
     ExpressiveGroupedCard(
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -1079,13 +1072,13 @@ fun DbSourcesSection(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            enabled.forEach { src ->
+            valid.forEach { (label, url) ->
                 OutlinedButton(
-                    onClick = { triggerComicSource(context, src, query, onFeedback) },
+                    onClick = { openUrl(context, url) },
                     shape = CircleShape,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
                 ) {
-                    Text("${src.name} ↗", fontSize = 12.sp)
+                    Text("$label ↗", fontSize = 12.sp)
                 }
             }
         }

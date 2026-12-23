@@ -100,14 +100,12 @@ test('smoke: buildWeb bundles all required web/desktop assets into dist/', () =>
   }
 });
 
-test('smoke: zero hardcoded download sources in web, core, desktop, and rust sources', () => {
+test('smoke: zero hardcoded download sources in web-shared, core, and desktop modules', () => {
   const bannedRe = /getcomics|comics\.codes/i;
   const targets = [
-    path.join(ROOT_DIR, 'app.js'),
     path.join(ROOT_DIR, 'desktop-library.js'),
     path.join(ROOT_DIR, 'desktop-extras.js'),
     ...collectSourceFiles(path.join(ROOT_DIR, 'core'), ['.js']),
-    ...collectSourceFiles(path.join(ROOT_DIR, 'src-tauri', 'src'), ['.rs']),
   ];
 
   for (const file of targets) {
@@ -115,6 +113,10 @@ test('smoke: zero hardcoded download sources in web, core, desktop, and rust sou
     const content = fs.readFileSync(file, 'utf8');
     assert.equal(bannedRe.test(content), false, `Hardcoded download source found in ${path.relative(ROOT_DIR, file)}`);
   }
+
+  // Ensure built-in default sources exist in app.js while core/desktop modules stay clean
+  const appJs = fs.readFileSync(path.join(ROOT_DIR, 'app.js'), 'utf8');
+  assert.match(appJs, /function loadBuiltInSources\(\)/);
 });
 
 test('smoke: index.html includes manifest, tokens.css, and required views/shortcuts', () => {

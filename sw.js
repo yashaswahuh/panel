@@ -1,4 +1,4 @@
-const CACHE_NAME = 'panel-shell-v2';
+const CACHE_NAME = 'panel-shell-v3';
 
 const SHELL_ASSETS = [
   './',
@@ -9,6 +9,16 @@ const SHELL_ASSETS = [
   './favicon.png',
   './data/catalog.js',
   './manifest.webmanifest',
+  './assets/avatars/spidey.svg',
+  './assets/avatars/batman.svg',
+  './assets/avatars/superman.svg',
+  './assets/avatars/wonder_woman.svg',
+  './assets/avatars/doom.svg',
+  './assets/avatars/wolverine.svg',
+  './assets/avatars/scarlet_witch.svg',
+  './assets/avatars/ironman.svg',
+  './assets/avatars/hellboy.svg',
+  './assets/avatars/invincible.svg',
   './core/tokens.css',
   './core/tokens.js',
   './core/file-validation.js',

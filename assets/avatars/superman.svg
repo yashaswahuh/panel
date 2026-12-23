@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <radialGradient id="g-superman" cx="50%" cy="38%" r="72%">
+      <stop offset="0%" stop-color="#2c63d6"/>
+      <stop offset="100%" stop-color="#16357a"/>
+    </radialGradient>
+  </defs>
+  <rect width="128" height="128" fill="url(#g-superman)"/>
+  <polygon points="34,34 94,34 110,56 64,104 18,56" fill="#f5c52b" stroke="#c81d25" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M84 44 C72 40 48 41 44 52 C41 60 58 63 72 66 C85 69 88 76 80 83 C70 90 50 88 40 80 L48 72 C56 77 68 78 72 74 C75 71 68 68 56 65 C40 61 34 53 38 44 C43 35 72 34 88 40 Z" fill="#c81d25"/>
+</svg>

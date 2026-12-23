@@ -471,6 +471,6 @@ test('PWA manifest file_handlers and service worker shell assets are properly co
   }
 
   const swSrc = fs.readFileSync(path.join(ROOT_DIR, 'sw.js'), 'utf8');
-  assert.ok(swSrc.includes("panel-shell-v2"));
+  assert.match(swSrc, /panel-shell-v\d+/);
   assert.ok(swSrc.includes('./core/worker/archive-worker.js'));
 });

@@ -239,12 +239,12 @@
       return {
         mode: READING_MODES.includes(raw.mode) ? raw.mode : 'ltr',
         fit: FIT_MODES.includes(raw.fit) ? raw.fit : 'fit-screen',
-        bg: BG_THEMES.includes(raw.bg) ? raw.bg : 'black',
+        bg: BG_THEMES.includes(raw.bg) ? raw.bg : 'charcoal',
         dim: Number.isFinite(Number(raw.dim)) ? Math.max(0, Math.min(0.7, Number(raw.dim))) : 0,
         pageTurnAnim: !!raw.pageTurnAnim,
       };
     } catch {
-      return { mode: 'ltr', fit: 'fit-screen', bg: 'black', dim: 0, pageTurnAnim: false };
+      return { mode: 'ltr', fit: 'fit-screen', bg: 'charcoal', dim: 0, pageTurnAnim: false };
     }
   }
 
@@ -1239,11 +1239,29 @@
       await openWebReaderSession(sess);
       return;
     }
+    if (!sess.file && sess.fileHandle && typeof sess.fileHandle.getFile === 'function') {
+      try {
+        setStatus(`Reading ${sess.originalFileName || sess.title}...`);
+        sess.file = await sess.fileHandle.getFile();
+      } catch (err) {
+        const msg = err?.message || 'Permission denied reading file from folder.';
+        setStatus(msg);
+        showToast(msg, 'warning');
+        return;
+      }
+    }
     const blobSource = sess.file;
     if (!blobSource) return;
 
     const fileName = sess.originalFileName || blobSource.name || `${sess.title}.cbz`;
-    const ext = getExtension(fileName);
+    const check = await validateSelectedComicFile(blobSource);
+    if (!check.valid) {
+      const msg = check.reason || `Rejected "${fileName}".`;
+      setStatus(msg);
+      showToast(msg, 'warning');
+      return;
+    }
+    const ext = check.ext || getExtension(fileName);
 
     if (ext === 'cbr') {
       const cbrMsg = 'CBR (RAR) archives require native desktop decoding or conversion to .cbz, .zip, or .pdf.';
@@ -1292,15 +1310,79 @@
     cachedArchiveIds.add(id);
   }
 
+  async function handleFolderHandles(entries, explicitFolderName) {
+    const allowed = Array.from(entries || []).filter((e) => e && e.name && ALLOWED_EXT_FALLBACK_RE.test(e.name));
+    if (!allowed.length) {
+      const msg = 'No .cbz, .cbr, .zip, or .pdf files found in that folder.';
+      setStatus(msg);
+      showToast(msg, 'warning');
+      return;
+    }
+
+    folderNameLabel = explicitFolderName || 'Selected Folder';
+    const cmp = core().naturalComicCompare
+      ? (a, b) => core().naturalComicCompare(a.name, b.name)
+      : (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+    allowed.sort(cmp);
+
+    const existingList = loadHistory();
+    const existingByName = new Map(existingList.filter((h) => h.originalFileName).map((h) => [h.originalFileName, h]));
+    const manualHistory = existingList.filter((h) => !h.fromFolder);
+    const folderEntries = [];
+
+    for (const [k, v] of sessionCache.entries()) {
+      if (v.fromFolder) sessionCache.delete(k);
+    }
+
+    allowed.forEach((entry) => {
+      const prev = existingByName.get(entry.name);
+      const id = (prev && prev.id) || `folder::${entry.name}`;
+      const ext = (getExtension(entry.name) || 'cbz').toUpperCase();
+      const title = deriveTitleFromFile(entry.name, null);
+      const matchedMilestoneId = (prev && prev.matchedMilestoneId) || findMatchedMilestoneId(entry.name, null);
+
+      sessionCache.set(id, {
+        id,
+        title,
+        format: ext,
+        pages: null,
+        pdfUrl: null,
+        file: null,
+        fileHandle: entry.handle,
+        fromFolder: true,
+        originalFileName: entry.name,
+        matchedMilestoneId,
+        coverUrl: (prev && prev.coverUrl) || null,
+      });
+
+      folderEntries.push({
+        id,
+        title,
+        format: ext,
+        currentPage: prev ? (prev.currentPage || 0) : 0,
+        totalPages: prev ? (prev.totalPages || 0) : 0,
+        lastOpenedAt: prev ? (prev.lastOpenedAt || Date.now()) : Date.now(),
+        fromFolder: true,
+        originalFileName: entry.name,
+        coverUrl: (prev && prev.coverUrl) || null,
+        matchedMilestoneId,
+        savedZoom: prev ? (prev.savedZoom || 1) : 1,
+      });
+    });
+
+    saveHistory(folderEntries.concat(manualHistory));
+    setStatus(`Ready to read ${allowed.length} comic(s) from "${folderNameLabel}" (read-only, nothing uploaded).`);
+    refreshLibraryUI();
+  }
+
   async function handleFolderFiles(fileList, explicitFolderName) {
     const rawFiles = Array.from(fileList || []);
     const candidateFiles = [];
     let rejectedCount = 0;
 
     for (const f of rawFiles) {
-      const check = await validateSelectedComicFile(f);
-      if (check.valid) {
-        candidateFiles.push({ file: f, validation: check });
+      if (ALLOWED_EXT_FALLBACK_RE.test(f.name)) {
+        candidateFiles.push({ file: f, ext: getExtension(f.name) });
       } else if (getExtension(f.name)) {
         rejectedCount++;
       }
@@ -1331,9 +1413,9 @@
       if (v.fromFolder) sessionCache.delete(k);
     }
 
-    candidateFiles.forEach(({ file: f, validation }) => {
+    candidateFiles.forEach(({ file: f, ext: rawExt }) => {
       const id = `${f.name}::${f.size}`;
-      const ext = (validation.ext || getExtension(f.name) || 'cbz').toUpperCase();
+      const ext = (rawExt || getExtension(f.name) || 'cbz').toUpperCase();
       const title = deriveTitleFromFile(f.name, null);
       const prev = existingMap.get(id);
       const matchedMilestoneId = (prev && prev.matchedMilestoneId) || findMatchedMilestoneId(f.name, null);
@@ -1367,7 +1449,7 @@
     });
 
     saveHistory(folderEntries.concat(manualHistory));
-    setStatus(`Found ${candidateFiles.length} comic(s) in "${folderNameLabel}".`);
+    setStatus(`Ready to read ${candidateFiles.length} comic(s) in "${folderNameLabel}".`);
     refreshLibraryUI();
   }
 
@@ -1683,15 +1765,13 @@
     activeSession = null;
   }
 
-  // --- File System Access API Helpers ---
+  // --- File System Access API Helpers (Read-Only Lazy Scan) ---
   async function walkDirectoryHandle(dirHandle, depth = 0, out = []) {
     if (!dirHandle || depth > MAX_DIR_DEPTH) return out;
     for await (const entry of dirHandle.values()) {
       if (entry.kind === 'file') {
         if (ALLOWED_EXT_FALLBACK_RE.test(entry.name)) {
-          try {
-            out.push(await entry.getFile());
-          } catch {}
+          out.push({ name: entry.name, handle: entry });
         }
       } else if (entry.kind === 'directory' && depth < MAX_DIR_DEPTH) {
         await walkDirectoryHandle(entry, depth + 1, out);
@@ -1706,9 +1786,9 @@
       try {
         const dirHandle = await window.showDirectoryPicker({ mode: 'read' });
         await idbPut(IDB_STORES.handles, { id: 'comics_folder', handle: dirHandle, name: dirHandle.name });
-        setStatus(`Scanning "${dirHandle.name}"...`);
-        const files = await walkDirectoryHandle(dirHandle);
-        await handleFolderFiles(files, dirHandle.name);
+        setStatus(`Reading "${dirHandle.name}"...`);
+        const entries = await walkDirectoryHandle(dirHandle);
+        await handleFolderHandles(entries, dirHandle.name);
         return;
       } catch (err) {
         if (err && err.name === 'AbortError') return;
@@ -1880,26 +1960,52 @@
 
     const controls = document.getElementById('reader-image-controls');
     if (controls && !document.getElementById('btn-reader-filters')) {
+      const toolsGroup = document.getElementById('btn-reader-thumbs')?.parentElement || controls;
       const fsBtn = document.getElementById('btn-reader-fullscreen');
-      const addCtrl = (id, label, title, onClick) => {
+      const addCtrl = (id, svgHtml, title, onClick) => {
         const b = document.createElement('button');
         b.id = id;
         b.type = 'button';
-        b.className = 'icon-btn';
-        b.textContent = label;
+        b.className = 'reader-tool-btn';
+        b.innerHTML = svgHtml;
         b.title = title;
         b.setAttribute('aria-label', title);
         b.addEventListener('click', onClick);
-        if (fsBtn) controls.insertBefore(b, fsBtn);
-        else controls.appendChild(b);
+        if (fsBtn && fsBtn.parentElement === toolsGroup) toolsGroup.insertBefore(b, fsBtn);
+        else toolsGroup.appendChild(b);
         return b;
       };
 
-      addCtrl('btn-reader-magnifier', '🔍', 'Magnifier loupe (Z)', toggleMagnifier);
-      addCtrl('btn-reader-filters', 'Filters', 'Image filters & enhancement (E)', toggleFiltersPanel);
-      addCtrl('btn-reader-bookmark', '☆', 'Bookmark page (B)', toggleCurrentBookmark);
-      addCtrl('btn-reader-info', 'Info', 'Comic info & bookmarks (I)', toggleInfoPanel);
-      addCtrl('btn-reader-shortcuts', '?', 'Keyboard shortcuts (?)', openShortcutsDialog);
+      addCtrl(
+        'btn-reader-magnifier',
+        '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>',
+        'Magnifier loupe (Z)',
+        toggleMagnifier,
+      );
+      addCtrl(
+        'btn-reader-bookmark',
+        '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>',
+        'Bookmark page (B)',
+        toggleCurrentBookmark,
+      );
+      addCtrl(
+        'btn-reader-filters',
+        '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>',
+        'Display & image filters (E)',
+        toggleFiltersPanel,
+      );
+      addCtrl(
+        'btn-reader-info',
+        '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>',
+        'Comic info & bookmarks (I)',
+        toggleInfoPanel,
+      );
+      addCtrl(
+        'btn-reader-shortcuts',
+        '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>',
+        'Keyboard shortcuts (?)',
+        openShortcutsDialog,
+      );
     }
 
     const bottomBar = overlay.querySelector('.reader-bottombar');
@@ -2092,7 +2198,7 @@
   function renderTabsBar() {
     const bar = document.getElementById('reader-tabs-bar');
     if (!bar) return;
-    if (!openTabs.length) {
+    if (openTabs.length <= 1) {
       bar.classList.add('hidden');
       bar.innerHTML = '';
       return;
@@ -2131,13 +2237,26 @@
       return;
     }
 
-    const f = activeSession.state.filters;
+    const st = activeSession.state;
+    const f = st.filters;
     panel.classList.remove('hidden');
     panel.innerHTML = `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-        <strong style="font-size:14px;">Image Filters &amp; Reader</strong>
-        <button type="button" id="btn-rf-close" class="icon-btn" aria-label="Close filters">✕</button>
+        <strong style="font-size:14px;">Display &amp; Filters</strong>
+        <button type="button" id="btn-rf-close" class="reader-tool-btn" aria-label="Close filters">✕</button>
       </div>
+      <div class="reader-filters-row">
+        <span>Canvas Theme</span>
+        <div class="reader-bg-swatches" role="group" aria-label="Canvas theme">
+          <button type="button" class="reader-bg-swatch ${st.bg === 'charcoal' ? 'is-active' : ''}" data-rf-bg="charcoal"><span class="reader-bg-dot" style="background:#1b1b1f;"></span>Charcoal</button>
+          <button type="button" class="reader-bg-swatch ${st.bg === 'black' ? 'is-active' : ''}" data-rf-bg="black"><span class="reader-bg-dot" style="background:#000000;"></span>Black</button>
+          <button type="button" class="reader-bg-swatch ${st.bg === 'paper' ? 'is-active' : ''}" data-rf-bg="paper"><span class="reader-bg-dot" style="background:#f3efe6;"></span>Paper</button>
+        </div>
+      </div>
+      <label class="reader-filters-row">
+        <span>Screen Dimmer: <strong id="rf-val-dim">${Math.round((st.dim || 0) * 100)}%</strong></span>
+        <input id="rf-dim" type="range" min="0" max="0.7" step="0.05" value="${st.dim || 0}" />
+      </label>
       <label class="reader-filters-row">
         <span>Brightness: <strong id="rf-val-brightness">${f.brightness}%</strong></span>
         <input id="rf-brightness" type="range" min="50" max="160" step="5" value="${f.brightness}" />
@@ -2179,6 +2298,24 @@
       uiState.filtersOpen = false;
       renderFiltersPanel();
       showHud({ autoHide: true });
+    });
+
+    panel.querySelectorAll('[data-rf-bg]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        st.bg = btn.getAttribute('data-rf-bg');
+        saveSeriesPrefs(activeSession);
+        renderFiltersPanel();
+        renderReaderViewport();
+      });
+    });
+
+    document.getElementById('rf-dim')?.addEventListener('input', (e) => {
+      st.dim = parseFloat(e.target.value) || 0;
+      const valEl = document.getElementById('rf-val-dim');
+      if (valEl) valEl.textContent = `${Math.round(st.dim * 100)}%`;
+      const dimLayer = document.getElementById('reader-dim-layer');
+      if (dimLayer) dimLayer.style.opacity = String(st.dim);
+      persistComicProgress(activeSession);
     });
 
     const wireRange = (id, key, fmt) => {
@@ -2407,8 +2544,10 @@
     const btn = document.getElementById('btn-reader-bookmark');
     if (!btn || !activeSession) return;
     const active = normalizeBookmarks(activeSession.bookmarks).some((b) => b.page === activeSession.state.page);
-    btn.textContent = active ? '★' : '☆';
+    const svgPath = btn.querySelector('path');
+    if (svgPath) svgPath.setAttribute('fill', active ? 'currentColor' : 'none');
     btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
   }
 
   // --- Magnifier Loupe ---
@@ -2659,24 +2798,43 @@
   function updateReaderChrome(total, p) {
     const st = getActiveState();
     const pageInfoEl = document.getElementById('reader-page-info');
+    const bottomCounter = document.getElementById('reader-bottom-page-counter');
     const scrubber = document.getElementById('reader-scrubber');
     const zoomLabel = document.getElementById('reader-zoom-label');
-    const modeSelect = document.getElementById('reader-mode-select');
-    const fitSelect = document.getElementById('reader-fit-select');
-    const bgSelect = document.getElementById('reader-bg-select');
-    const dimSlider = document.getElementById('reader-dim-slider');
+    const thumbsBtn = document.getElementById('btn-reader-thumbs');
+    const edgePrev = document.getElementById('btn-reader-edge-prev');
+    const edgeNext = document.getElementById('btn-reader-edge-next');
 
-    if (pageInfoEl) pageInfoEl.textContent = `Page ${p + 1} / ${total}`;
+    const label = `${p + 1} / ${total}`;
+    if (pageInfoEl) pageInfoEl.textContent = label;
+    if (bottomCounter) bottomCounter.textContent = label;
     if (scrubber) {
       scrubber.min = '0';
       scrubber.max = String(Math.max(0, total - 1));
       scrubber.value = String(p);
+      const pct = total > 1 ? ((p / (total - 1)) * 100).toFixed(1) : '100';
+      scrubber.style.setProperty('--scrubber-pct', `${pct}%`);
     }
     if (zoomLabel) zoomLabel.textContent = Math.round(st.zoom * 100) + '%';
-    if (modeSelect) modeSelect.value = st.mode;
-    if (fitSelect) fitSelect.value = st.fit;
-    if (bgSelect) bgSelect.value = st.bg;
-    if (dimSlider) dimSlider.value = String(st.dim);
+
+    document.querySelectorAll('[data-reader-fit]').forEach((btn) => {
+      const active = btn.getAttribute('data-reader-fit') === st.fit;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    document.querySelectorAll('[data-reader-mode]').forEach((btn) => {
+      const active = btn.getAttribute('data-reader-mode') === st.mode;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    if (thumbsBtn) {
+      thumbsBtn.classList.toggle('is-active', !!st.showThumbs);
+      thumbsBtn.setAttribute('aria-pressed', st.showThumbs ? 'true' : 'false');
+    }
+    const hideEdge = st.mode === 'vertical' || !!activeSession?.pdfUrl || !!uiState.showingCompletion;
+    edgePrev?.classList.toggle('hidden', hideEdge);
+    edgeNext?.classList.toggle('hidden', hideEdge);
+
     updateBookmarkButtonState();
     updateAdjacentIssueButtons();
   }
@@ -2692,6 +2850,8 @@
     const dimLayer = document.getElementById('reader-dim-layer');
     const thumbsBar = document.getElementById('reader-thumbs-bar');
     const controlsWrap = document.getElementById('reader-image-controls');
+    const edgePrev = document.getElementById('btn-reader-edge-prev');
+    const edgeNext = document.getElementById('btn-reader-edge-next');
     if (!overlay || !stage) return;
 
     overlay.setAttribute('data-reader-bg', st.bg);
@@ -2701,9 +2861,11 @@
 
     if (sess.pdfUrl) {
       renderedVerticalKey = '';
-      if (pageInfoEl) pageInfoEl.textContent = 'PDF Document';
+      if (pageInfoEl) pageInfoEl.textContent = 'PDF';
       controlsWrap?.classList.add('hidden');
       thumbsBar?.classList.add('hidden');
+      edgePrev?.classList.add('hidden');
+      edgeNext?.classList.add('hidden');
       stage.className = 'reader-stage';
       stage.innerHTML = `<iframe src="${escapeHtml(sess.pdfUrl)}" class="reader-pdf-frame" title="${escapeHtml(sess.title)}"></iframe>`;
       showHud({ autoHide: false });
@@ -2714,6 +2876,8 @@
 
     if (uiState.showingCompletion) {
       renderedVerticalKey = '';
+      edgePrev?.classList.add('hidden');
+      edgeNext?.classList.add('hidden');
       renderCompletionCard();
       showHud({ autoHide: false });
       return;
@@ -2736,17 +2900,19 @@
     }
 
     const fitCls = `is-${st.fit}`;
-    const stageFitCls = st.fit === 'fit-height' ? ' is-fit-height' : '';
+    const isZoomed = Math.abs(st.zoom - 1) >= 0.01;
+    const modeCls = st.mode === 'vertical' ? 'vertical' : (st.mode === 'double' ? 'double' : 'single');
+    const stageClass = `reader-stage is-${modeCls} ${fitCls}${isZoomed ? ' is-zoomed' : ''}`;
     const animCls = (uiState.pageTurnAnim && animateNextTurn) ? ' reader-page-anim' : '';
     animateNextTurn = false;
-    const zoomStyle = `transform: scale(${st.zoom}); transform-origin: top center;`;
+    const zoomStyle = isZoomed ? `transform: scale(${st.zoom}); transform-origin: top center;` : '';
     const filterCss = buildImageFilterCss(st.filters);
     const filterStyle = filterCss ? ` filter: ${filterCss};` : '';
     stage.style.cursor = st.zoom > 1.05 ? 'grab' : '';
 
     if (st.mode === 'vertical') {
       const vKey = `${sess.tabId}::vertical::${st.fit}::${st.zoom}::${st.filters.autoCrop ? 'crop' : 'raw'}`;
-      stage.className = `reader-stage is-vertical${stageFitCls}`;
+      stage.className = stageClass;
       if (renderedVerticalKey !== vKey) {
         renderedVerticalKey = vKey;
         stage.innerHTML = pages.map((pg, idx) => `
@@ -2768,7 +2934,7 @@
       }
     } else if (st.mode === 'double') {
       renderedVerticalKey = '';
-      stage.className = `reader-stage is-double${stageFitCls}`;
+      stage.className = stageClass;
       const second = p + 1 < total ? pages[p + 1] : null;
       stage.innerHTML = `
         <div class="reader-spread${animCls}" style="${zoomStyle}">
@@ -2776,6 +2942,8 @@
           ${second ? `<img src="${escapeHtml(second.url)}" data-orig-url="${escapeHtml(second.url)}" alt="Page ${p + 2}" class="reader-page-img ${fitCls}" style="${filterStyle}" />` : ''}
         </div>
       `;
+      stage.scrollTop = 0;
+      stage.scrollLeft = 0;
       if (st.filters.autoCrop) {
         stage.querySelectorAll('.reader-page-img').forEach((img) => {
           applyAutoCropToImageElement(img, img.getAttribute('data-orig-url'));
@@ -2783,8 +2951,10 @@
       }
     } else {
       renderedVerticalKey = '';
-      stage.className = `reader-stage is-single${stageFitCls}`;
+      stage.className = stageClass;
       stage.innerHTML = `<img src="${escapeHtml(pages[p].url)}" data-orig-url="${escapeHtml(pages[p].url)}" alt="Page ${p + 1}" class="reader-page-img ${fitCls}${animCls}" style="${zoomStyle}${filterStyle}" />`;
+      stage.scrollTop = 0;
+      stage.scrollLeft = 0;
       if (st.filters.autoCrop) {
         const img = stage.querySelector('.reader-page-img');
         if (img) applyAutoCropToImageElement(img, pages[p].url);
@@ -2806,6 +2976,7 @@
           renderReaderViewport({ scrollToVerticalPage: true });
         });
       });
+      thumbsBar.querySelector('.is-active')?.scrollIntoView({ behavior: 'auto', block: 'nearest', inline: 'center' });
     } else if (thumbsBar) {
       thumbsBar.classList.add('hidden');
     }
@@ -2856,11 +3027,18 @@
       const zoomLabel = document.getElementById('reader-zoom-label');
       if (zoomLabel) zoomLabel.textContent = Math.round(clamped * 100) + '%';
       if (stage) {
+        const isZoomed = Math.abs(clamped - 1) >= 0.01;
+        stage.classList.toggle('is-zoomed', isZoomed);
         stage.style.cursor = clamped > 1.05 ? 'grab' : '';
         stage.querySelectorAll('.reader-page-img, .reader-spread').forEach((el) => {
           if (st.mode === 'double' && el.classList.contains('reader-page-img')) return;
-          el.style.transform = `scale(${clamped})`;
-          el.style.transformOrigin = 'top center';
+          if (isZoomed) {
+            el.style.transform = `scale(${clamped})`;
+            el.style.transformOrigin = 'top center';
+          } else {
+            el.style.transform = '';
+            el.style.transformOrigin = '';
+          }
         });
       }
       return;
@@ -3000,6 +3178,14 @@
       showHud({ autoHide: true });
       advanceReading(1);
     });
+    bind('btn-reader-edge-prev', 'click', () => {
+      showHud({ autoHide: true });
+      stepVisual(-1);
+    });
+    bind('btn-reader-edge-next', 'click', () => {
+      showHud({ autoHide: true });
+      stepVisual(1);
+    });
 
     const scrubber = document.getElementById('reader-scrubber');
     if (scrubber) {
@@ -3022,36 +3208,26 @@
       });
     }
 
-    bind('reader-mode-select', 'change', (e) => {
-      if (!activeSession) return;
-      activeSession.state.mode = e.target.value;
-      renderedVerticalKey = '';
-      saveSeriesPrefs(activeSession);
-      showHud({ autoHide: true });
-      renderReaderViewport({ scrollToVerticalPage: true });
+    document.querySelectorAll('[data-reader-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!activeSession) return;
+        activeSession.state.mode = btn.getAttribute('data-reader-mode');
+        renderedVerticalKey = '';
+        saveSeriesPrefs(activeSession);
+        showHud({ autoHide: true });
+        renderReaderViewport({ scrollToVerticalPage: true });
+      });
     });
-    bind('reader-fit-select', 'change', (e) => {
-      if (!activeSession) return;
-      activeSession.state.fit = e.target.value;
-      renderedVerticalKey = '';
-      saveSeriesPrefs(activeSession);
-      showHud({ autoHide: true });
-      renderReaderViewport({ scrollToVerticalPage: true });
-    });
-    bind('reader-bg-select', 'change', (e) => {
-      if (!activeSession) return;
-      activeSession.state.bg = e.target.value;
-      saveSeriesPrefs(activeSession);
-      showHud({ autoHide: true });
-      renderReaderViewport();
-    });
-    bind('reader-dim-slider', 'input', (e) => {
-      if (!activeSession) return;
-      activeSession.state.dim = parseFloat(e.target.value) || 0;
-      const dimLayer = document.getElementById('reader-dim-layer');
-      if (dimLayer) dimLayer.style.opacity = String(activeSession.state.dim);
-      showHud({ autoHide: true });
-      persistComicProgress(activeSession);
+    document.querySelectorAll('[data-reader-fit]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!activeSession) return;
+        activeSession.state.fit = btn.getAttribute('data-reader-fit');
+        activeSession.state.zoom = 1;
+        renderedVerticalKey = '';
+        saveSeriesPrefs(activeSession);
+        showHud({ autoHide: true });
+        renderReaderViewport({ scrollToVerticalPage: true });
+      });
     });
     bind('btn-reader-zoom-out', 'click', () => {
       showHud({ autoHide: true });
@@ -3080,7 +3256,7 @@
     if (overlay) {
       overlay.addEventListener('mousemove', (e) => {
         if (!activeSession || activeSession.pdfUrl) return;
-        const inBar = !!e.target.closest('.reader-topbar, .reader-bottombar, .reader-thumbs-bar, .reader-tabs-bar, .reader-filters-panel, .reader-info-panel');
+        const inBar = !!e.target.closest('.reader-topbar, .reader-bottombar, .reader-thumbs-bar, .reader-tabs-bar, .reader-filters-panel, .reader-info-panel, .reader-edge-nav');
         showHud({ autoHide: !inBar });
         updateMagnifierAtPointer(e.clientX, e.clientY);
       });

@@ -1,0 +1,121 @@
+name: Build & Release Panel
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - web
+      - desktop
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  web-test:
+    name: Web Build & Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build:web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: panel-web-dist
+          path: dist/
+
+  android-apk:
+    name: Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run unit tests & build Debug APK
+        working-directory: android
+        run: ./gradlew testDebugUnitTest assembleDebug --no-daemon
+      - name: Build signed Release APK (if keystore configured)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        working-directory: android
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > earth616-release.jks
+            cat <<EOF > keystore.properties
+          storeFile=earth616-release.jks
+          storePassword=$ANDROID_STORE_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          keyPassword=$ANDROID_KEY_PASSWORD
+          EOF
+            ./gradlew assembleRelease --no-daemon
+            rm -f earth616-release.jks keystore.properties
+          else
+            echo "ANDROID_KEYSTORE_BASE64 secret not set; skipping signed release APK."
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: panel-android-apk
+          path: |
+            android/app/build/outputs/apk/debug/*.apk
+            android/app/build/outputs/apk/release/*.apk
+
+  desktop-windows:
+    name: Windows Desktop (MSI & Portable)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+      - run: npx tauri build --bundles msi
+      - name: Package Portable Executable
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-portable | Out-Null
+          Copy-Item src-tauri/target/release/panel.exe dist-portable/Panel.exe
+          Compress-Archive -Path dist-portable/Panel.exe -DestinationPath Panel-windows-x64-portable.zip -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: panel-desktop-msi
+          path: src-tauri/target/release/bundle/msi/*.msi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: panel-desktop-portable
+          path: Panel-windows-x64-portable.zip
+
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [web-test, android-apk, desktop-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - uses: softprops/action-gh-release@v2
+        with:
+          prerelease: ${{ contains(github.ref, '-') }}
+          files: |
+            artifacts/panel-android-apk/**/*.apk
+            artifacts/panel-desktop-msi/*.msi
+            artifacts/panel-desktop-portable/*.zip

@@ -69,6 +69,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
@@ -182,7 +183,9 @@ class MainActivity : ComponentActivity() {
                     OkHttpClient.Builder()
                         .addInterceptor { chain ->
                             val req = chain.request().newBuilder()
+                                .removeHeader("Referer")
                                 .header("User-Agent", "PanelComicApp/0.4 (Android)")
+                                .header("Accept", "image/webp,image/png,image/jpeg,*/*")
                                 .build()
                             chain.proceed(req)
                         }
@@ -845,6 +848,66 @@ private fun Earth616App(
                                 onOpenDownloads = { showDownloadsSheet = true },
                                 onToggleSettings = { showSettings = !showSettings },
                             )
+                            val activeDownloads = downloads.filter {
+                                it.status == DownloadItemStatus.Queued || it.status == DownloadItemStatus.Running
+                            }
+                            AnimatedVisibility(visible = activeDownloads.isNotEmpty()) {
+                                val lead = activeDownloads.firstOrNull()
+                                if (lead != null) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { showDownloadsSheet = true }
+                                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f))
+                                            .padding(horizontal = PanelSpacing.screenPadding, vertical = 6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.Download,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.size(15.dp),
+                                            )
+                                            val label = if (lead.status == DownloadItemStatus.Queued) {
+                                                "Starting download: ${lead.title}…"
+                                            } else if (lead.progress > 0) {
+                                                "Downloading ${lead.title} · ${lead.progress}%"
+                                            } else {
+                                                "Downloading ${lead.title}…"
+                                            }
+                                            val extra = if (activeDownloads.size > 1) " (+${activeDownloads.size - 1})" else ""
+                                            Text(
+                                                text = label + extra,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            Text(
+                                                text = "View",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                        if (lead.progress > 0) {
+                                            LinearProgressIndicator(
+                                                progress = { (lead.progress / 100f).coerceIn(0f, 1f) },
+                                                modifier = Modifier.fillMaxWidth().height(3.dp),
+                                            )
+                                        } else {
+                                            LinearProgressIndicator(
+                                                modifier = Modifier.fillMaxWidth().height(3.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             AnimatedVisibility(visible = isOffline) {
                                 Row(
                                     modifier = Modifier

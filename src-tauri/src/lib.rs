@@ -24,7 +24,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+#[cfg(not(target_os = "windows"))]
+use tauri::menu::Submenu;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, Theme, WebviewWindow,
@@ -415,6 +417,7 @@ fn apply_tray_visibility(app: &AppHandle, enabled: bool) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(not(target_os = "windows"))]
 fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let open_comic =
         MenuItem::with_id(app, "open-comic", "Open Comic...", true, Some("CmdOrCtrl+O"))?;
@@ -527,6 +530,44 @@ fn set_window_theme(window: WebviewWindow, theme: String) -> Result<(), String> 
     window
         .set_theme(target)
         .map_err(|err| format!("Failed to update window theme: {err}"))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn window_minimize(window: WebviewWindow) -> Result<(), String> {
+    window
+        .minimize()
+        .map_err(|err| format!("Failed to minimize window: {err}"))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn window_toggle_maximize(app: AppHandle, window: WebviewWindow) -> Result<bool, String> {
+    let is_max = window
+        .is_maximized()
+        .map_err(|err| format!("Failed to inspect window maximize state: {err}"))?;
+    if is_max {
+        window
+            .unmaximize()
+            .map_err(|err| format!("Failed to unmaximize window: {err}"))?;
+    } else {
+        window
+            .maximize()
+            .map_err(|err| format!("Failed to maximize window: {err}"))?;
+    }
+    let next = !is_max;
+    let _ = app.emit_to("main", "panel://window-maximized", next);
+    Ok(next)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn window_close(window: WebviewWindow) -> Result<(), String> {
+    window
+        .close()
+        .map_err(|err| format!("Failed to close window: {err}"))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn window_is_maximized(window: WebviewWindow) -> bool {
+    window.is_maximized().unwrap_or(false)
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -966,7 +1007,8 @@ fn downloads_enqueue(
     db: State<'_, Arc<Database>>,
     downloads: State<'_, Arc<DownloadsManager>>,
     url: String,
-    filename: Option<String>,
+    title: Option<String>,
+    allow_extensionless: Option<bool>,
     folder_id: Option<FlexId>,
     dest_dir: Option<String>,
     add_to_library: Option<bool>,
@@ -975,11 +1017,19 @@ fn downloads_enqueue(
         &app,
         db.inner(),
         url,
-        filename,
+        title,
+        allow_extensionless.unwrap_or(false),
         folder_id.map(|f| f.0),
         dest_dir,
         add_to_library.unwrap_or(true),
     )
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn downloads_get_default_dir(app: AppHandle) -> Result<String, String> {
+    let dir = downloads::default_download_dir(&app);
+    let raw = dir.to_string_lossy().to_string();
+    Ok(raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string())
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -1024,8 +1074,168 @@ fn downloads_retry(
 }
 
 #[tauri::command(rename_all = "snake_case")]
+fn downloads_remove(
+    app: AppHandle,
+    downloads: State<'_, Arc<DownloadsManager>>,
+    id: String,
+) -> bool {
+    downloads.remove(&app, &id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
 fn downloads_clear_completed(downloads: State<'_, Arc<DownloadsManager>>) -> usize {
     downloads.clear_completed()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn downloads_show_in_folder(
+    downloads: State<'_, Arc<DownloadsManager>>,
+    id: String,
+) -> Result<(), String> {
+    let task = downloads
+        .list()
+        .into_iter()
+        .find(|t| t.id == id)
+        .ok_or_else(|| "Download not found.".to_string())?;
+    let clean = task.dest_path.strip_prefix(r"\\?\").unwrap_or(&task.dest_path).to_string();
+    let p = Path::new(&clean);
+    if !p.exists() {
+        return Err("Downloaded file does not exist on disk.".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let escaped = clean.replace('"', "");
+        std::process::Command::new("explorer.exe")
+            .raw_arg(format!("/select,\"{escaped}\""))
+            .spawn()
+            .map_err(|e| format!("Failed to open Explorer: {e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .args(["-R", &clean])
+            .spawn()
+            .map_err(|e| format!("Failed to open Finder: {e}"))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(parent) = p.parent() {
+            std::process::Command::new("xdg-open")
+                .arg(parent)
+                .spawn()
+                .map_err(|e| format!("Failed to open file manager: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn source_fetch_wp_search(host: String, query: String) -> Result<String, String> {
+    let host_norm = host.trim().to_ascii_lowercase();
+    if host_norm != "getcomics.org" && host_norm != "comics.codes" {
+        return Err(format!("Unsupported search host: {host_norm}"));
+    }
+    let q = query.trim();
+    if q.is_empty() {
+        return Ok("[]".to_string());
+    }
+    let url = reqwest::Url::parse_with_params(
+        &format!("https://{host_norm}/wp-json/wp/v2/search"),
+        &[("search", q), ("per_page", "8"), ("_fields", "url,title")],
+    )
+    .map_err(|e| format!("Failed to build search URL: {e}"))?;
+    let client = reqwest::Client::builder()
+        .user_agent("PanelDesktop/0.3.1")
+        .timeout(std::time::Duration::from_secs(12))
+        .build()
+        .map_err(|e| format!("HTTP client error: {e}"))?;
+    let resp = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| format!("Search request failed: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {}", resp.status()));
+    }
+    resp.text()
+        .await
+        .map_err(|e| format!("Failed to read response: {e}"))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn source_fetch_page_html(url: String) -> Result<String, String> {
+    let trimmed = url.trim();
+    let parsed = reqwest::Url::parse(trimmed).map_err(|_| "Invalid page URL.".to_string())?;
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return Err("Unsupported URL scheme.".to_string());
+    }
+    let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+    if host != "getcomics.org" && host != "www.getcomics.org" {
+        return Err("Unsupported page host.".to_string());
+    }
+    let low = trimmed.to_ascii_lowercase();
+    if low.contains("?s=")
+        || low.contains("/?s=")
+        || low.contains("/dls/")
+        || low.contains("/cat/")
+        || low.contains("/tag/")
+        || low.contains("/how-to-download")
+    {
+        return Err("URL is not a comic post page.".to_string());
+    }
+    let path = parsed.path().trim_matches('/');
+    if path.is_empty() || path.to_ascii_lowercase().starts_with("page/") {
+        return Err("URL is not a comic post page.".to_string());
+    }
+    let client = reqwest::Client::builder()
+        .user_agent("PanelDesktop/0.3.1")
+        .timeout(std::time::Duration::from_secs(12))
+        .build()
+        .map_err(|e| format!("HTTP client error: {e}"))?;
+    let resp = client
+        .get(parsed)
+        .send()
+        .await
+        .map_err(|e| format!("Page request failed: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {}", resp.status()));
+    }
+    resp.text()
+        .await
+        .map_err(|e| format!("Failed to read page HTML: {e}"))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    let parsed = reqwest::Url::parse(trimmed).map_err(|_| "Invalid external URL.".to_string())?;
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return Err("Only http:// and https:// URLs can be opened externally.".to_string());
+    }
+    let safe_url = parsed.to_string();
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer.exe")
+            .arg(&safe_url)
+            .spawn()
+            .map_err(|e| format!("Failed to open browser: {e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&safe_url)
+            .spawn()
+            .map_err(|e| format!("Failed to open browser: {e}"))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&safe_url)
+            .spawn()
+            .map_err(|e| format!("Failed to open browser: {e}"))?;
+    }
+    Ok(())
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -1134,6 +1344,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             set_window_theme,
+            window_minimize,
+            window_toggle_maximize,
+            window_close,
+            window_is_maximized,
             take_launch_files,
             read_comic_file_bytes,
             pick_comic_files,
@@ -1171,12 +1385,18 @@ pub fn run() {
             reader_set_series_prefs,
             reader_get_adjacent_issues,
             downloads_enqueue,
+            downloads_get_default_dir,
             downloads_list,
             downloads_pause,
             downloads_resume,
             downloads_cancel,
             downloads_retry,
+            downloads_remove,
             downloads_clear_completed,
+            downloads_show_in_folder,
+            source_fetch_wp_search,
+            source_fetch_page_html,
+            open_external_url,
             get_desktop_prefs,
             set_desktop_prefs,
             set_tray_enabled,
@@ -1215,11 +1435,19 @@ pub fn run() {
             watcher.sync_folders(&db);
             app.manage(watcher);
 
-            let menu = build_app_menu(app.handle())?;
-            app.set_menu(menu)?;
+            #[cfg(not(target_os = "windows"))]
+            {
+                let menu = build_app_menu(app.handle())?;
+                app.set_menu(menu)?;
+            }
 
             if let Some(main_win) = app.get_webview_window("main") {
                 restore_window_state(app.handle(), &main_win);
+                let _ = app.emit_to(
+                    "main",
+                    "panel://window-maximized",
+                    main_win.is_maximized().unwrap_or(false),
+                );
             }
 
             if scan_on_startup && !db.list_folders().unwrap_or_default().is_empty() {
@@ -1245,8 +1473,13 @@ pub fn run() {
             let app = window.app_handle();
             if let Some(web_win) = app.get_webview_window("main") {
                 match event {
-                    WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                    WindowEvent::Moved(_) => {
                         capture_window_state(app, &web_win);
+                    }
+                    WindowEvent::Resized(_) => {
+                        capture_window_state(app, &web_win);
+                        let is_max = web_win.is_maximized().unwrap_or(false);
+                        let _ = app.emit_to("main", "panel://window-maximized", is_max);
                     }
                     WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => {
                         persist_current_window_state(app, &web_win);

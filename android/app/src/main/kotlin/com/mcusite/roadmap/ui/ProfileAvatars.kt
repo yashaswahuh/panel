@@ -1,5 +1,6 @@
 package com.mcusite.roadmap.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -10,17 +11,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.mcusite.roadmap.AVATAR_PRESETS
+import com.mcusite.roadmap.R
 import com.mcusite.roadmap.UserProfile
 import java.io.File
 
@@ -68,22 +70,37 @@ fun CharacterPresetAvatar(
         Box(modifier = modifier.background(MaterialTheme.colorScheme.primaryContainer))
         return
     }
+    val drawableRes = when (preset.id) {
+        "spidey" -> R.drawable.avatar_spidey
+        "batman" -> R.drawable.avatar_batman
+        "superman" -> R.drawable.avatar_superman
+        "wonder_woman" -> R.drawable.avatar_wonder_woman
+        "doom" -> R.drawable.avatar_doom
+        "wolverine" -> R.drawable.avatar_wolverine
+        "scarlet_witch" -> R.drawable.avatar_scarlet_witch
+        "ironman" -> R.drawable.avatar_ironman
+        "hellboy" -> R.drawable.avatar_hellboy
+        "invincible" -> R.drawable.avatar_invincible
+        else -> null
+    }
     Box(
         modifier = modifier.background(Color(preset.bgHex)),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = preset.label.take(1).uppercase(),
-            color = Color.White.copy(alpha = 0.85f),
-            fontWeight = FontWeight.Bold,
-            fontSize = 14.sp,
-        )
-        AsyncImage(
-            model = preset.imageUrl,
-            contentDescription = preset.label,
-            contentScale = ContentScale.Crop,
-            alignment = BiasAlignment(0f, -0.6f),
-            modifier = Modifier.fillMaxSize(),
-        )
+        if (drawableRes != null) {
+            Image(
+                painter = painterResource(drawableRes),
+                contentDescription = preset.label,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Text(
+                text = preset.label.take(1).uppercase(),
+                color = Color.White.copy(alpha = 0.85f),
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+            )
+        }
     }
 }

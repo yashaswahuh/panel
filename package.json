@@ -1,6 +1,6 @@
 {
   "name": "panel",
-  "version": "0.3.0",
+  "version": "0.3.2",
   "private": true,
   "description": "Panel — Comic Book Home, Guides & Reader for Web and Desktop",
   "type": "module",

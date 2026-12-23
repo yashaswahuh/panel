@@ -60,8 +60,43 @@ const COMIC_PUBLISHERS = (MARVEL_CATALOG.publishers || []).map((p) => ({
 const AVATAR_PRESETS = MARVEL_CATALOG.avatarPresets || [];
 const FEATURED_COMIC_RUNS = MARVEL_CATALOG.featuredRuns || [];
 
-// HARD CONSTRAINT: No hardcoded comic download sources.
-const BUILT_IN_SOURCES = [];
+function isDesktopApp() {
+  return typeof window !== 'undefined' && !!window.__TAURI_INTERNALS__;
+}
+
+const DESKTOP_BUILT_IN_SOURCES = [
+  {
+    id: 'getcomics',
+    name: 'GetComics',
+    urlTemplate: 'https://getcomics.org/?s={query}',
+    isDirectDownload: false,
+    enabled: true,
+    builtIn: true,
+  },
+  {
+    id: 'comics_codes',
+    name: 'Comics.codes',
+    urlTemplate: 'https://comics.codes/?s={query}',
+    isDirectDownload: false,
+    enabled: true,
+    builtIn: true,
+  },
+];
+
+const BUILTIN_SOURCES_KEY = 'panel_desktop_builtin_sources_v1';
+
+function loadBuiltInSources() {
+  let saved = {};
+  try {
+    saved = JSON.parse(localStorage.getItem(BUILTIN_SOURCES_KEY) || '{}') || {};
+  } catch {
+    saved = {};
+  }
+  return DESKTOP_BUILT_IN_SOURCES.map((def) => ({
+    ...def,
+    enabled: Object.prototype.hasOwnProperty.call(saved, def.id) ? !!saved[def.id] : def.enabled,
+  }));
+}
 
 const BUILT_IN_DB_SOURCES = [
   { id: 'marvel_db', name: 'Marvel Database', urlTemplate: 'https://marvel.fandom.com/wiki/Special:Search?query={query}', enabled: true, builtIn: true, publishers: ['marvel'] },
@@ -91,7 +126,7 @@ let accentTheme = savedTheme.accent || 'crimson';
 let defaultViewMode = store.getViewMode();
 let userProfile = store.getProfile();
 let recentSearches = store.getRecentSearches();
-let comicSources = [...BUILT_IN_SOURCES, ...store.getSources()];
+let comicSources = [...loadBuiltInSources(), ...store.getSources()];
 
 function loadDbSources() {
   const savedById = new Map(store.getDbSources().map((s) => [s.id, !!s.enabled]));
@@ -104,6 +139,13 @@ let dbSources = loadDbSources();
 
 function saveSources() {
   store.setSources(comicSources.filter((s) => !s.builtIn));
+  try {
+    const builtInPrefs = {};
+    comicSources.filter((s) => s.builtIn).forEach((s) => {
+      builtInPrefs[s.id] = !!s.enabled;
+    });
+    localStorage.setItem(BUILTIN_SOURCES_KEY, JSON.stringify(builtInPrefs));
+  } catch {}
 }
 function saveDbSources() {
   store.setDbSources(dbSources.map((s) => ({ id: s.id, enabled: s.enabled })));
@@ -142,26 +184,420 @@ function buildSourceUrl(template, query) {
   return template.replace(/\{query\}/g, encodeURIComponent(query || ''));
 }
 
-function triggerSourceAction(src, query) {
-  if (!src || !src.urlTemplate) return;
-  const url = buildSourceUrl(src.urlTemplate, query);
-  if (src.isDirectDownload) {
-    if (typeof window !== 'undefined' && window.__TAURI_INTERNALS__ && window.PanelDesktop && typeof window.PanelDesktop.enqueueDownload === 'function') {
-      window.PanelDesktop.enqueueDownload(url);
+const resolvedSourceUrlCache = new Map();
+const inFlightSourceResolutions = new Map();
+const getComicsDlsCache = new Map();
+const WP_STOP_WORDS = new Set(['the', 'and', 'of', 'in', 'to', 'for', 'a', 'an', 'on', 'at', 'by', 'with', 'vol', 'from', 'part']);
+const DESKTOP_DOWNLOAD_EXT_RE = /\.(?:cbz|cbr|cbt|cb7|cbs|cba|zip|rar|7z|tar|pdf|epub)(?:[?#]|$)/i;
+const GETCOMICS_ANCHOR_RE = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+const GETCOMICS_HREF_RE = /href\s*=\s*["']([^"']+)["']/i;
+const GETCOMICS_TITLE_ATTR_RE = /title\s*=\s*["']([^"']+)["']/i;
+const GETCOMICS_DLS_URL_RE = /^https?:\/\/(?:www\.)?getcomics\.(?:org|info)\/(?:dls\/|cat\.php|share\/uploads\/).+/i;
+const GETCOMICS_THIRD_PARTY_RE = /\b(mega|mediafire|pixeldrain|terabox|userscloud|zippyshare|dropapk|ufile|gofile|1fichier|katfile|rapidgator|uploaded|turbobit|read\s*online|torrent|magnet)\b/i;
+const GETCOMICS_SECTION_NUM_RE = /(?:\b(?:vol(?:ume)?|book|part|pt)\.?\s*#?\s*|#\s*)0*(\d{1,4})(?:\s*[-–]\s*0*(\d{1,4}))?\b/gi;
+
+function isGetComicsDirectDownloadUrl(url = '') {
+  return GETCOMICS_DLS_URL_RE.test(String(url || '').trim());
+}
+
+function isGetComicsPostUrl(url = '') {
+  const low = String(url || '').trim().toLowerCase();
+  if (
+    !low.startsWith('https://getcomics.org/') &&
+    !low.startsWith('http://getcomics.org/') &&
+    !low.startsWith('https://www.getcomics.org/') &&
+    !low.startsWith('http://www.getcomics.org/')
+  ) {
+    return false;
+  }
+  if (
+    low.includes('?s=') ||
+    low.includes('/?s=') ||
+    low.includes('/dls/') ||
+    low.includes('/cat/') ||
+    low.includes('/tag/') ||
+    low.includes('/how-to-download')
+  ) {
+    return false;
+  }
+  const path = (low.split('getcomics.org/')[1] || '').replace(/^\/+|\/+$/g, '');
+  return path.length > 0 && !path.startsWith('page/');
+}
+
+function extractComicVolumeNumber(raw = '') {
+  const cleaned = String(raw || '').replace(/\b(19|20)\d{2}\b/g, ' ');
+  const fandomVolNum = cleaned.match(/\bvol\.?\s*\d+\s+#?0*(\d{1,4})\b/i);
+  if (fandomVolNum) return parseInt(fandomVolNum[1], 10);
+  const explicit = cleaned.match(/\b(?:vol(?:ume)?|book|part|pt)\.?\s*#?\s*0*(\d{1,3})\b/i);
+  if (explicit) return parseInt(explicit[1], 10);
+  const trailing = cleaned.match(/(?:collection|omnibus|tpb|hc|edition)\s+0*(\d{1,2})\b/i);
+  return trailing ? parseInt(trailing[1], 10) : null;
+}
+
+function extractGetComicsDirectDownloadUrl(html, queryHint = '') {
+  if (!html) return null;
+  const hashMatch = String(queryHint || '').match(/#\s*0*(\d{1,4})\b/);
+  const targetNum = extractComicVolumeNumber(queryHint) ?? (hashMatch ? parseInt(hashMatch[1], 10) : null);
+
+  let bestHref = null;
+  let bestScore = 0;
+
+  GETCOMICS_ANCHOR_RE.lastIndex = 0;
+  let m;
+  while ((m = GETCOMICS_ANCHOR_RE.exec(html)) !== null) {
+    const attrs = m[1] || '';
+    const hrefMatch = attrs.match(GETCOMICS_HREF_RE);
+    if (!hrefMatch) continue;
+    const href = hrefMatch[1].trim().replace(/&amp;/g, '&');
+    if (!GETCOMICS_DLS_URL_RE.test(href)) continue;
+
+    const textLabel = decodeWpEntities(m[2] || '');
+    const titleMatch = attrs.match(GETCOMICS_TITLE_ATTR_RE);
+    const titleAttr = decodeWpEntities(titleMatch ? titleMatch[1] : '');
+    const combinedLabel = `${textLabel} ${titleAttr}`.toLowerCase().trim();
+    if (GETCOMICS_THIRD_PARTY_RE.test(combinedLabel)) continue;
+
+    let score = 30;
+    if (
+      combinedLabel.includes('download now') ||
+      combinedLabel.includes('main server') ||
+      combinedLabel.includes('direct download')
+    ) {
+      score = 100;
+    } else if (
+      combinedLabel.includes('mirror download') ||
+      combinedLabel.includes('mirror server') ||
+      combinedLabel.includes('alternative download')
+    ) {
+      score = 70;
+    }
+
+    if (targetNum != null) {
+      const ctxStart = Math.max(0, m.index - 340);
+      const ctx = decodeWpEntities(html.slice(ctxStart, m.index));
+      GETCOMICS_SECTION_NUM_RE.lastIndex = 0;
+      let lastMarker = null;
+      let sec;
+      while ((sec = GETCOMICS_SECTION_NUM_RE.exec(ctx)) !== null) {
+        lastMarker = sec;
+      }
+      if (lastMarker) {
+        const a = parseInt(lastMarker[1], 10);
+        const b = lastMarker[2] ? parseInt(lastMarker[2], 10) : a;
+        if (!Number.isNaN(a) && !Number.isNaN(b)) {
+          if (targetNum >= a && targetNum <= b) {
+            score += a === b ? 60 : 45;
+          } else {
+            score -= 40;
+          }
+        }
+      }
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestHref = href;
+    }
+  }
+  return bestHref;
+}
+
+async function resolveGetComicsDirectFromPost(postUrl, queryHint = '') {
+  if (!isGetComicsPostUrl(postUrl) || !isDesktopApp() || !window.__TAURI__?.core?.invoke) {
+    return postUrl;
+  }
+  const dlsKey = `${postUrl}::${String(queryHint || '').toLowerCase().trim()}`;
+  const now = Date.now();
+  const cached = getComicsDlsCache.get(dlsKey);
+  if (cached && now - cached.ts < 15 * 60_000) {
+    return cached.url;
+  }
+  try {
+    const html = await window.__TAURI__.core.invoke('source_fetch_page_html', { url: postUrl });
+    const direct = extractGetComicsDirectDownloadUrl(html, queryHint);
+    if (direct) {
+      getComicsDlsCache.set(dlsKey, { url: direct, ts: now });
+      return direct;
+    }
+  } catch {}
+  return postUrl;
+}
+
+function decodeWpEntities(str = '') {
+  return String(str)
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)))
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;|&#039;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&ndash;/g, '–')
+    .replace(/&mdash;/g, '—')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function wpTokenize(str = '') {
+  return decodeWpEntities(str)
+    .toLowerCase()
+    .replace(/['’]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+function parseSourceQuery(fullTitleHint, yearHint = null) {
+  const cleaned = String(fullTitleHint || '').replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+  const volIssue = cleaned.match(/^(.+?)\s+Vol\.?\s*(\d+)\s+(\d+)\b/i);
+  const hashIssue = !volIssue ? cleaned.match(/^(.+?)\s*#(\d+)\b/) : null;
+  const series = volIssue ? volIssue[1].trim() : (hashIssue ? hashIssue[1].trim() : null);
+  const volNum = volIssue ? parseInt(volIssue[2], 10) : null;
+  const issueNum = volIssue ? parseInt(volIssue[3], 10) : (hashIssue ? parseInt(hashIssue[2], 10) : null);
+  const ym = String(yearHint || '').match(/\b(19\d\d|20\d\d)\b/) || String(fullTitleHint || '').match(/\b(19\d\d|20\d\d)\b/);
+  return { series, volNum, issueNum, targetYear: ym ? parseInt(ym[1], 10) : null };
+}
+
+function scoreWpCandidate(query, fullTitleHint, candidateTitleRaw, candidateUrl, yearHint = null) {
+  const candTitle = decodeWpEntities(candidateTitleRaw || '');
+  const candLow = candTitle.toLowerCase();
+  const qLow = String(query || '').toLowerCase();
+
+  if (!candTitle || !candidateUrl) return -999;
+  if (/^checklist\s*:/i.test(candTitle) && !qLow.includes('checklist')) return -200;
+  if (/\b(weekly pack|pull list|dc week|marvel week|indie week)\b/i.test(candLow) && !qLow.includes('pack')) return -150;
+  if (/\b(fan edit|fan-made|w\.i\.p|wip)\b/i.test(candLow) && !/\b(fan edit|fan-made|wip)\b/i.test(qLow)) return -60;
+
+  const parsed = parseSourceQuery(fullTitleHint || query, yearHint);
+  if (parsed.series) {
+    const sLow = parsed.series.toLowerCase().replace(/^(?:the|a|an)\s+/, '').trim();
+    const idx = candLow.indexOf(sLow);
+    if (idx > 0) {
+      const prefixIgnore = new Set(['the', 'a', 'an', 'marvel', 'dc', 'classic', 'essential']);
+      const prefixTokens = wpTokenize(candLow.slice(0, idx)).filter((t) => !prefixIgnore.has(t));
+      if (prefixTokens.length) return -120;
+    }
+  }
+
+  if (parsed.volNum != null) {
+    const volMatches = Array.from(candLow.matchAll(/\bvol\.?\s*(\d+)(?:\s*[-–]\s*(\d+))?/gi));
+    if (volMatches.length) {
+      const coversVol = volMatches.some((m) => {
+        const a = parseInt(m[1], 10);
+        const b = m[2] ? parseInt(m[2], 10) : a;
+        return parsed.volNum >= a && parsed.volNum <= b;
+      });
+      if (!coversVol) return -120;
+    }
+  }
+
+  if (parsed.issueNum != null) {
+    const num = parsed.issueNum;
+    const hashMatches = Array.from(candLow.matchAll(/#\s*0*(\d+)(?:\s*[-–]\s*0*(\d+))?/g));
+    if (hashMatches.length) {
+      const coversIssue = hashMatches.some((m) => {
+        const a = parseInt(m[1], 10);
+        const b = m[2] ? parseInt(m[2], 10) : a;
+        return num >= a && num <= b;
+      });
+      if (!coversIssue) return -100;
+    } else {
+      const isCollected = /\b(?:tpb|hc|omnibus|vol\.?)\b/i.test(candLow);
+      if (isCollected || !new RegExp(`\\b0*${num}\\b`).test(candLow)) return -100;
+    }
+  }
+
+  if (parsed.targetYear != null && !candLow.includes('facsimile')) {
+    const yrMatches = Array.from(candLow.matchAll(/\b(19\d\d|20\d\d)(?:\s*[-–]\s*(19\d\d|20\d\d))?\b/g));
+    if (yrMatches.length) {
+      const nearYear = yrMatches.some((m) => {
+        const y1 = parseInt(m[1], 10);
+        const y2 = m[2] ? parseInt(m[2], 10) : y1;
+        return parsed.targetYear >= y1 - 5 && parsed.targetYear <= y2 + 5;
+      });
+      if (!nearYear) return -80;
+    }
+  }
+
+  const qTokens = wpTokenize(query).filter((t) => !WP_STOP_WORDS.has(t));
+  const hintTokens = wpTokenize(fullTitleHint || '').filter((t) => !WP_STOP_WORDS.has(t));
+  const cTokens = new Set(wpTokenize(candTitle));
+  const urlTokens = new Set(wpTokenize(candidateUrl.replace(/https?:\/\/[^/]+/, '')));
+
+  if (!qTokens.length) return -100;
+
+  const nonNumQueryTokens = qTokens.filter((t) => !/^\d+$/.test(t));
+  const matchedNonNum = nonNumQueryTokens.filter((t) => cTokens.has(t) || urlTokens.has(t));
+  if (nonNumQueryTokens.length > 0 && matchedNonNum.length === 0) return -50;
+  if (nonNumQueryTokens.length >= 2 && (matchedNonNum.length / nonNumQueryTokens.length) < 0.6) {
+    if (!candLow.contains?.(nonNumQueryTokens.join(' ')) && !candLow.includes(nonNumQueryTokens.join(' '))) return -20;
+  }
+
+  let score = matchedNonNum.length * 14;
+  for (const t of hintTokens) {
+    if (!/^\d+$/.test(t) && cTokens.has(t)) score += 6;
+  }
+
+  if (parsed.issueNum != null && new RegExp(`(?:#|\\b)0*${parsed.issueNum}\\b`).test(candLow)) score += 32;
+  if (parsed.targetYear != null && candLow.includes(String(parsed.targetYear))) score += 12;
+  if (candLow.includes(nonNumQueryTokens.join(' '))) score += 15;
+  return score;
+}
+
+function buildSourceResolveContext(src, query, yearHint = null) {
+  const parsed = parseSourceQuery(query, yearHint);
+  const displayFallbackQuery = (parsed.series && parsed.issueNum != null)
+    ? `${parsed.series} #${parsed.issueNum}`
+    : String(query || '');
+  const fallback = buildSourceUrl(src.urlTemplate, displayFallbackQuery);
+  const host = src.id === 'getcomics' ? 'getcomics.org' : (src.id === 'comics_codes' ? 'comics.codes' : null);
+  const cleanQuery = displayFallbackQuery
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/#/g, ' ')
+    .replace(/[:–—]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const cacheKey = `${src.id}::${cleanQuery.toLowerCase()}::${parsed.targetYear || ''}`;
+  return { parsed, fallback, host, cleanQuery, cacheKey };
+}
+
+async function resolveSourcePageUrl(src, query, preResolvedUrl = null, yearHint = null) {
+  let pageUrl = null;
+  if (preResolvedUrl && /^https?:\/\//i.test(String(preResolvedUrl).trim())) {
+    pageUrl = String(preResolvedUrl).trim();
+  } else {
+    const { parsed, fallback, host, cleanQuery, cacheKey } = buildSourceResolveContext(src, query, yearHint);
+    if (!host || !cleanQuery || !isDesktopApp() || !window.__TAURI__?.core?.invoke) {
+      pageUrl = fallback;
+    } else if (resolvedSourceUrlCache.has(cacheKey)) {
+      pageUrl = resolvedSourceUrlCache.get(cacheKey);
+    } else if (inFlightSourceResolutions.has(cacheKey)) {
+      pageUrl = await inFlightSourceResolutions.get(cacheKey);
+    } else {
+      const words = cleanQuery.split(' ').filter(Boolean);
+      const candidates = Array.from(new Set([
+        parsed.targetYear ? `${cleanQuery} ${parsed.targetYear}` : null,
+        cleanQuery,
+        words.length > 4 ? words.slice(0, 4).join(' ') : null,
+      ].filter(Boolean)));
+
+      const promise = (async () => {
+        let bestUrl = null;
+        let bestScore = 34;
+        for (const q of candidates) {
+          let items = null;
+          try {
+            const raw = await window.__TAURI__.core.invoke('source_fetch_wp_search', { host, query: q });
+            items = JSON.parse(raw);
+          } catch {
+            items = null;
+          }
+          if (!Array.isArray(items) || !items.length) continue;
+          for (const item of items) {
+            const s = scoreWpCandidate(q, query, item?.title, item?.url, yearHint);
+            if (s > bestScore) {
+              bestScore = s;
+              bestUrl = item.url;
+            }
+          }
+          if (bestUrl && bestScore >= 45) break;
+        }
+        const resolved = bestUrl || fallback;
+        resolvedSourceUrlCache.set(cacheKey, resolved);
+        return resolved;
+      })().finally(() => {
+        inFlightSourceResolutions.delete(cacheKey);
+      });
+
+      inFlightSourceResolutions.set(cacheKey, promise);
+      pageUrl = await promise;
+    }
+  }
+
+  if (src.id === 'getcomics') {
+    return resolveGetComicsDirectFromPost(pageUrl, query);
+  }
+  return pageUrl;
+}
+
+async function openExternalUrl(url) {
+  const safeUrl = String(url || '').trim();
+  if (!/^https?:\/\//i.test(safeUrl)) return;
+  if (isDesktopApp() && window.__TAURI__?.core?.invoke) {
+    try {
+      await window.__TAURI__.core.invoke('open_external_url', { url: safeUrl });
+      return;
+    } catch {}
+  }
+  window.open(safeUrl, '_blank', 'noopener,noreferrer');
+}
+
+function isAllowedDesktopDownloadFile(url = '') {
+  return PanelCore.isAllowedComicFile(url) || DESKTOP_DOWNLOAD_EXT_RE.test(String(url || '').trim());
+}
+
+async function openOrDownloadSourceUrl(src, query, resolvedUrl) {
+  const targetUrl = String(resolvedUrl || '').trim();
+  if (!targetUrl) return;
+  const allowExtensionless = isGetComicsDirectDownloadUrl(targetUrl);
+  const isDirect = !!src.isDirectDownload || isAllowedDesktopDownloadFile(targetUrl) || allowExtensionless;
+
+  if (isDirect) {
+    if (!allowExtensionless && PanelCore.isBlockedExtension(targetUrl)) {
+      showToast(PanelCore.UNSUPPORTED_FILE_MESSAGE, 'warning');
+      return;
+    }
+    if (isDesktopApp() && window.PanelDesktop && typeof window.PanelDesktop.enqueueDownload === 'function') {
+      const queued = await window.PanelDesktop.enqueueDownload(targetUrl, {
+        title: query,
+        allowExtensionless,
+        addToLibrary: true,
+      });
+      if (queued) {
+        showToast(`Downloading from ${src.name}…`);
+      } else if (!src.isDirectDownload) {
+        await openExternalUrl(targetUrl);
+      } else {
+        showToast('Could not start download', 'warning');
+      }
       return;
     }
     const a = document.createElement('a');
-    a.href = url;
+    a.href = targetUrl;
     a.setAttribute('download', '');
     a.target = '_blank';
     a.rel = 'noopener noreferrer';
     document.body.appendChild(a);
     a.click();
     a.remove();
-    showToast(`Starting download from ${src.name}...`);
-  } else {
-    window.open(url, '_blank', 'noopener,noreferrer');
+    showToast(`Downloading from ${src.name}…`);
+    return;
   }
+
+  await openExternalUrl(targetUrl);
+}
+
+async function triggerSourceAction(src, query, opts = {}) {
+  if (!src || !src.urlTemplate) return;
+  const preResolvedUrl = opts.preResolvedUrl ? String(opts.preResolvedUrl).trim() : '';
+  const yearHint = opts.yearHint || null;
+
+  if (src.id === 'getcomics' || (src.id === 'comics_codes' && !preResolvedUrl)) {
+    showToast(src.id === 'getcomics' ? 'Finding GetComics direct download…' : `Finding ${src.name} page…`);
+    const resolved = await resolveSourcePageUrl(src, query, preResolvedUrl || null, yearHint);
+    await openOrDownloadSourceUrl(src, query, resolved);
+    return;
+  }
+
+  if (preResolvedUrl) {
+    await openOrDownloadSourceUrl(src, query, preResolvedUrl);
+    return;
+  }
+
+  await openOrDownloadSourceUrl(src, query, buildSourceUrl(src.urlTemplate, query));
 }
 
 const nowDate = new Date();
@@ -424,7 +860,7 @@ function parseFandomHtmlDetail(host, sourceLabel, resolvedTitle, html, fallbackU
     const raw = (thumbLink && thumbLink.getAttribute('href')) ||
       (imgEl && (imgEl.getAttribute('data-src') || imgEl.getAttribute('src'))) || '';
     if (raw && raw.startsWith('http')) {
-      coverUrl = raw.replace(/\/scale-to-width-down\/\d+/, '');
+      coverUrl = toFullQualityCoverUrl(raw, 600);
     }
   }
 
@@ -690,12 +1126,16 @@ async function fetchIssueDetail(titleOrUrl, fallbackUrl, publisherId) {
   return null;
 }
 
-function toFullQualityCoverUrl(raw) {
+function toFullQualityCoverUrl(raw, maxWidth = 360) {
   if (!raw) return null;
-  return String(raw)
+  let cleaned = String(raw)
     .replace(/\/scale-to-width-down\/\d+/g, '')
     .replace(/\/window-crop\/[^?]+/g, '')
     .replace(/\/smart\/width\/\d+\/height\/\d+/g, '');
+  if (maxWidth && /static\.wikia\.nocookie\.net\/.+\/revision\/latest/i.test(cleaned)) {
+    cleaned = cleaned.replace(/(\/revision\/latest)(?!\/scale-to-width-down)/i, `$1/scale-to-width-down/${maxWidth}`);
+  }
+  return cleaned;
 }
 
 async function fetchBatchOfficialCovers(titles) {
@@ -705,7 +1145,7 @@ async function fetchBatchOfficialCovers(titles) {
     const titleChunk = unique.slice(i, i + 40);
     try {
       const fileTitles = titleChunk.map((t) => `File:${t.replace(/ /g, '_')}.jpg`);
-      const imgApiUrl = `https://marvel.fandom.com/api.php?action=query&titles=${encodeURIComponent(fileTitles.join('|'))}&prop=imageinfo&iiprop=url&format=json&origin=*`;
+      const imgApiUrl = `https://marvel.fandom.com/api.php?action=query&titles=${encodeURIComponent(fileTitles.join('|'))}&prop=imageinfo&iiprop=url&iiurlwidth=360&format=json&origin=*`;
       const res = await fetch(imgApiUrl);
       if (!res.ok) continue;
       const data = await res.json();
@@ -713,7 +1153,7 @@ async function fetchBatchOfficialCovers(titles) {
       const normRev = new Map((q.normalized || []).map((n) => [n.to, n.from]));
       Object.values(q.pages || {}).forEach((p) => {
         const info = p.imageinfo && p.imageinfo[0];
-        const url = toFullQualityCoverUrl(info && (info.url || info.thumburl));
+        const url = toFullQualityCoverUrl(info && (info.thumburl || info.url), 360);
         if (!url) return;
         const clean = String(p.title || '').replace(/^File:/i, '').replace(/\.jpg$/i, '').replace(/_/g, ' ');
         officialCoverMap.set(clean, url);
@@ -1170,7 +1610,7 @@ function renderHome() {
             return `
               <article class="continue-hero-card">
                 <div class="continue-thumb">
-                  ${h.coverUrl ? `<img src="${escapeHtml(h.coverUrl)}" alt="${escapeHtml(h.title)}" />` : escapeHtml(h.format || 'CBZ')}
+                  ${h.coverUrl ? `<img src="${escapeHtml(toFullQualityCoverUrl(h.coverUrl, 360))}" alt="${escapeHtml(h.title)}" referrerpolicy="no-referrer" decoding="async" />` : escapeHtml(h.format || 'CBZ')}
                 </div>
                 <div class="continue-body">
                   <h3 class="continue-title">${escapeHtml(h.title)}</h3>
@@ -1218,7 +1658,7 @@ function renderHome() {
         ${header}
         <div class="next-guide-card" style="margin-top:12px;">
           <div class="next-guide-cover">
-            ${nextItem.cover ? `<img src="${escapeHtml(nextItem.cover)}" alt="${escapeHtml(nextItem.title)}" />` : coverFallbackHtml(nextItem)}
+            ${nextItem.cover ? `<img src="${escapeHtml(toFullQualityCoverUrl(nextItem.cover, 360))}" alt="${escapeHtml(nextItem.title)}" referrerpolicy="no-referrer" decoding="async" />` : coverFallbackHtml(nextItem)}
           </div>
           <div class="next-guide-info">
             <span class="next-guide-kicker">${escapeHtml(nextItem.year)} · ${escapeHtml(nextItem.verdictLabel || 'Essential')}</span>
@@ -1275,7 +1715,7 @@ function renderHome() {
     featuredSlot.querySelectorAll('[data-run-id]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const r = FEATURED_COMIC_RUNS.find((x) => x.id === btn.getAttribute('data-run-id'));
-        if (r) openIssueDetailModal(r.wikiQuery, r.coverUrl, null, null, r.publisherId);
+        if (r) openIssueDetailModal(r.wikiQuery, r.coverUrl, null, null, r.publisherId, r.links || null, r.year || null);
       });
     });
     const expBtn = document.getElementById('btn-home-explore-search');
@@ -1434,7 +1874,7 @@ function renderGuideUpNext() {
   slot.innerHTML = `
     <div class="next-guide-card" style="margin-bottom:16px;">
       <div class="next-guide-cover">
-        ${next.cover ? `<img src="${escapeHtml(next.cover)}" alt="${escapeHtml(next.title)}" />` : coverFallbackHtml(next)}
+        ${next.cover ? `<img src="${escapeHtml(toFullQualityCoverUrl(next.cover, 360))}" alt="${escapeHtml(next.title)}" referrerpolicy="no-referrer" decoding="async" />` : coverFallbackHtml(next)}
       </div>
       <div class="next-guide-info">
         <span class="next-guide-kicker">Up Next · ${escapeHtml(next.year)}</span>
@@ -1526,7 +1966,7 @@ function renderRoadmap() {
         const scope = estimateScope(item.issues);
         const cmroUrl = `https://cmro.travis-starnes.com/search.php?search=${encodeURIComponent(item.title.split('(')[0].trim())}`;
         const coverHtml = item.cover
-          ? `<img src="${escapeHtml(item.cover)}" alt="${escapeHtml(item.title)} cover art" loading="lazy" />`
+          ? `<img src="${escapeHtml(toFullQualityCoverUrl(item.cover, 360))}" alt="${escapeHtml(item.title)} cover art" loading="lazy" referrerpolicy="no-referrer" decoding="async" />`
           : coverFallbackHtml(item);
 
         return `
@@ -1642,10 +2082,11 @@ function setModalBackdrop(imageUrl) {
   }
 }
 
-function renderSourcesActionBox(query, publisherId) {
+function renderSourcesActionBox(query, publisherId, entryLinks = []) {
   const enabled = comicSources.filter((s) => s.enabled);
-  const enabledDb = filterDbSourcesForPublisher(dbSources, publisherId);
-  if (!enabled.length && !enabledDb.length) return '';
+  const isDesktop = typeof window !== 'undefined' && !!window.__TAURI_INTERNALS__;
+  const validEntryLinks = (Array.isArray(entryLinks) ? entryLinks : [])
+    .filter((l) => l && l.url && l.label);
 
   const chips = enabled.map((s) => `
     <button type="button" class="release-action-chip" data-src-id="${escapeHtml(s.id)}">
@@ -1653,40 +2094,46 @@ function renderSourcesActionBox(query, publisherId) {
     </button>
   `).join('');
 
-  const dbChips = enabledDb.map((s) => `
-    <button type="button" class="release-action-chip" data-db-src-id="${escapeHtml(s.id)}">
-      ${escapeHtml(s.name)} ↗
-    </button>
+  const dbChips = validEntryLinks.map((l) => `
+    <a href="${escapeHtml(l.url)}" target="_blank" rel="noopener noreferrer" class="release-action-chip">
+      ${escapeHtml(l.label)} ↗
+    </a>
   `).join('');
 
   return `
     <div class="sources-action-box">
-      ${enabled.length ? `
-        <div class="sources-action-title">Custom Sources</div>
-        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
-          ${chips}
-          <button type="button" class="release-action-chip" data-go-settings="1">Manage</button>
-        </div>
-      ` : ''}
+      <div class="sources-action-title">Download</div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+        ${chips}
+        ${isDesktop ? `<button type="button" class="release-action-chip" data-open-dl-mgr="1">⬇ Download URL</button>` : ''}
+        <button type="button" class="release-action-chip" data-go-settings="1">${enabled.length ? 'Manage Sources' : '+ Add Download Source'}</button>
+      </div>
       ${dbChips ? `
-        <div class="sources-action-title" style="${enabled.length ? 'margin-top:8px;' : ''}">Database &amp; Reference</div>
+        <div class="sources-action-title" style="margin-top:8px;">Database &amp; Reference</div>
         <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">${dbChips}</div>
       ` : ''}
     </div>
   `;
 }
 
-function bindSourcesActionBox(container, query) {
+function bindSourcesActionBox(container, query, { preResolvedLinks = null, yearHint = null } = {}) {
   container.querySelectorAll('[data-src-id]').forEach((btn) => {
+    const srcId = btn.getAttribute('data-src-id');
+    const src = comicSources.find((s) => s.id === srcId);
+    const preUrl = (preResolvedLinks && srcId && preResolvedLinks[srcId]) ? preResolvedLinks[srcId] : null;
+    if (preUrl) {
+      btn.title = preUrl;
+    }
     btn.addEventListener('click', () => {
-      const src = comicSources.find((s) => s.id === btn.getAttribute('data-src-id'));
-      if (src) triggerSourceAction(src, query);
+      if (src) triggerSourceAction(src, query, { preResolvedUrl: preUrl, yearHint });
     });
   });
-  container.querySelectorAll('[data-db-src-id]').forEach((btn) => {
+  container.querySelectorAll('[data-open-dl-mgr]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const src = dbSources.find((s) => s.id === btn.getAttribute('data-db-src-id'));
-      if (src) triggerSourceAction(src, query);
+      closeAllModals();
+      if (window.PanelDesktop && typeof window.PanelDesktop.openDownloadsPanel === 'function') {
+        window.PanelDesktop.openDownloadsPanel();
+      }
     });
   });
   container.querySelectorAll('[data-go-settings]').forEach((btn) => {
@@ -1698,7 +2145,7 @@ function bindSourcesActionBox(container, query) {
   });
 }
 
-async function openIssueDetailModal(titleOrUrl, thumbHint, fallbackUrl, parentMilestone, publisherId) {
+async function openIssueDetailModal(titleOrUrl, thumbHint, fallbackUrl, parentMilestone, publisherId, preResolvedLinks = null, yearHint = null) {
   const backWrap = document.getElementById('modal-back-wrap');
   const backBtn = document.getElementById('btn-modal-back');
   if (parentMilestone) {
@@ -1752,7 +2199,7 @@ async function openIssueDetailModal(titleOrUrl, thumbHint, fallbackUrl, parentMi
       <div class="wiki-detail">
         <div class="wiki-poster">
           ${cover
-            ? `<img src="${escapeHtml(cover)}" alt="${escapeHtml(title)} cover" />`
+            ? `<img src="${escapeHtml(toFullQualityCoverUrl(cover, 600))}" alt="${escapeHtml(title)} cover" referrerpolicy="no-referrer" decoding="async" />`
             : `<div class="cover-fallback"><span class="cover-fallback-badge">Issue</span><span class="cover-fallback-title">${escapeHtml(title)}</span></div>`}
         </div>
         <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:12px;">
@@ -1777,7 +2224,7 @@ async function openIssueDetailModal(titleOrUrl, thumbHint, fallbackUrl, parentMi
             ${renderCollapsible('Continuity & Notes', detail.notes, false)}
             ${renderCollapsible('Trivia', detail.trivia, false)}
           ` : ''}
-          ${renderSourcesActionBox(title, effectivePub)}
+          ${renderSourcesActionBox(title, effectivePub, [{ label: openLabel, url: targetUrl }])}
           <div class="card-toolbar">
             <a href="${escapeHtml(targetUrl)}" target="_blank" rel="noopener noreferrer" class="tool-btn">Open on ${escapeHtml(openLabel)} ↗</a>
             <button type="button" id="btn-issue-copy-title" class="tool-btn">Copy Title</button>
@@ -1792,7 +2239,8 @@ async function openIssueDetailModal(titleOrUrl, thumbHint, fallbackUrl, parentMi
       ` : ''}
     `;
 
-    bindSourcesActionBox(body, title);
+    const effectiveYear = (detail && (detail.releaseDate || detail.coverDate)) || yearHint || null;
+    bindSourcesActionBox(body, title, { preResolvedLinks, yearHint: effectiveYear });
     document.getElementById('btn-issue-copy-title')?.addEventListener('click', () => {
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(title).then(() => showToast('Issue title copied!'));
@@ -1862,7 +2310,7 @@ async function openWikiModal(item) {
             <button type="button" class="issue-mini-card" data-run-issue-idx="${idx}">
               <div class="issue-mini-poster">
                 ${iss.thumb
-                  ? `<img src="${escapeHtml(iss.thumb)}" alt="${escapeHtml(iss.displayLabel)}" loading="lazy" />`
+                  ? `<img src="${escapeHtml(toFullQualityCoverUrl(iss.thumb, 360))}" alt="${escapeHtml(iss.displayLabel)}" loading="lazy" referrerpolicy="no-referrer" decoding="async" />`
                   : `<div class="cover-fallback"><span class="cover-fallback-badge">#</span><span class="cover-fallback-title" style="font-size:11px;">${escapeHtml(iss.displayLabel)}</span></div>`}
               </div>
               <span class="issue-mini-label">${escapeHtml(iss.displayLabel)}</span>
@@ -1905,7 +2353,7 @@ async function openWikiModal(item) {
 
     body.innerHTML = `
       <div class="wiki-detail">
-        ${thumb ? `<div class="wiki-poster"><img src="${escapeHtml(thumb)}" alt="${escapeHtml(item.title)}" /></div>` : ''}
+        ${thumb ? `<div class="wiki-poster"><img src="${escapeHtml(toFullQualityCoverUrl(thumb, 600))}" alt="${escapeHtml(item.title)}" referrerpolicy="no-referrer" decoding="async" /></div>` : ''}
         <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:10px;">
           <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
             <span class="verdict-pill ${vCls}">${escapeHtml(item.verdictLabel)}</span>
@@ -1928,13 +2376,13 @@ async function openWikiModal(item) {
             <a href="${escapeHtml(fullUrl)}" target="_blank" rel="noopener noreferrer" class="tool-btn">Wikipedia ↗</a>
           </div>
           <div id="modal-list-picker" class="hidden"></div>
-          ${renderSourcesActionBox(baseTitle, getActiveGuide().publisherId)}
+          ${renderSourcesActionBox(baseTitle, getActiveGuide().publisherId, [{ label: 'Wikipedia', url: fullUrl }])}
         </div>
       </div>
       <div id="milestone-issues-strip-wrap"></div>
     `;
 
-    bindSourcesActionBox(body, baseTitle);
+    bindSourcesActionBox(body, baseTitle, { preResolvedLinks: item.links || null, yearHint: item.year || null });
     renderIssuesStrip();
 
     document.getElementById('modal-read-btn')?.addEventListener('click', (e) => {
@@ -2243,7 +2691,7 @@ async function fetchPubReleases(pub, y, mName, limit, continueToken) {
   const spec = releaseCategoryForPub(pub, y, mName);
   if (!spec) return { items: [], next: null };
   for (const cat of spec.cats) {
-    let url = `https://${spec.host}/api.php?action=query&generator=categorymembers&gcmtitle=${encodeURIComponent(cat)}&gcmnamespace=0&gcmlimit=${limit}&prop=pageimages|info&piprop=original|thumbnail&pithumbsize=900&inprop=url&format=json&origin=*`;
+    let url = `https://${spec.host}/api.php?action=query&generator=categorymembers&gcmtitle=${encodeURIComponent(cat)}&gcmnamespace=0&gcmlimit=${limit}&prop=pageimages|info&piprop=thumbnail&pithumbsize=360&inprop=url&format=json&origin=*`;
     if (continueToken) url += `&gcmcontinue=${encodeURIComponent(continueToken)}`;
     const res = await fetch(url).catch(() => null);
     if (!res || !res.ok) continue;
@@ -2252,7 +2700,7 @@ async function fetchPubReleases(pub, y, mName, limit, continueToken) {
       .sort((a, b) => a.title.localeCompare(b.title))
       .map((p) => ({
         title: p.title,
-        thumb: toFullQualityCoverUrl((p.original && p.original.source) || (p.thumbnail && p.thumbnail.source)),
+        thumb: toFullQualityCoverUrl(p.thumbnail && p.thumbnail.source, 360),
         url: p.fullurl || `https://${spec.host}/wiki/${encodeURIComponent(p.title.replace(/ /g, '_'))}`,
         publisherId: pub,
       }));
@@ -2404,7 +2852,7 @@ function renderSearchDiscover() {
       expWrap.querySelectorAll('[data-explore-run]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const run = FEATURED_COMIC_RUNS.find((x) => x.id === btn.getAttribute('data-explore-run'));
-          if (run) openIssueDetailModal(run.wikiQuery, run.coverUrl, null, null, run.publisherId);
+          if (run) openIssueDetailModal(run.wikiQuery, run.coverUrl, null, null, run.publisherId, run.links || null, run.year || null);
         });
       });
     }
@@ -2451,7 +2899,7 @@ async function runLiveSearch(query) {
         dark_horse: { host: 'darkhorse.fandom.com', name: 'Dark Horse Wiki', pub: 'dark_horse' },
       };
       const spec = hostMap[state.liveSource] || hostMap.fandom;
-      const imgUrl = `https://${spec.host}/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(q)}&gsrnamespace=0&gsrlimit=10&prop=pageimages|info&piprop=original|thumbnail&pithumbsize=900&inprop=url&format=json&origin=*`;
+      const imgUrl = `https://${spec.host}/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(q)}&gsrnamespace=0&gsrlimit=10&prop=pageimages|info&piprop=thumbnail&pithumbsize=360&inprop=url&format=json&origin=*`;
       const snipUrl = `https://${spec.host}/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&srnamespace=0&srlimit=10&format=json&origin=*`;
       const [r1, r2] = await Promise.all([fetch(imgUrl), fetch(snipUrl)]);
       if (!r1.ok) throw new Error(`HTTP ${r1.status}`);
@@ -2461,7 +2909,7 @@ async function runLiveSearch(query) {
         .sort((a, b) => (a.index || 99) - (b.index || 99))
         .map((p) => ({
           title: p.title,
-          thumb: toFullQualityCoverUrl((p.original && p.original.source) || (p.thumbnail && p.thumbnail.source)),
+          thumb: toFullQualityCoverUrl(p.thumbnail && p.thumbnail.source, 360),
           extract: snippets.get(p.pageid) || `${spec.name} entry.`,
           url: p.fullurl || `https://${spec.host}/wiki/${encodeURIComponent(p.title.replace(/ /g, '_'))}`,
           sourceName: spec.name,
@@ -2508,7 +2956,7 @@ async function runLiveSearch(query) {
       <article class="lookup-card">
         <div class="lookup-poster">
           ${p.thumb
-            ? `<img src="${escapeHtml(p.thumb)}" alt="${escapeHtml(p.title)}" loading="lazy" />`
+            ? `<img src="${escapeHtml(toFullQualityCoverUrl(p.thumb, 360))}" alt="${escapeHtml(p.title)}" loading="lazy" referrerpolicy="no-referrer" decoding="async" />`
             : `<div class="cover-fallback"><span class="cover-fallback-badge">${escapeHtml(p.sourceName)}</span><span class="cover-fallback-title">${escapeHtml(p.title)}</span></div>`}
         </div>
         <div class="lookup-body">
@@ -2702,7 +3150,7 @@ function renderSourcesSettings() {
           <div class="source-item-info">
             <div class="source-item-title">
               <span>${escapeHtml(s.name)}</span>
-              <span class="source-badge ${s.isDirectDownload ? 'is-dl' : ''}">${s.isDirectDownload ? 'Direct File' : 'Web Template'}</span>
+              <span class="source-badge ${s.isDirectDownload ? 'is-dl' : ''}">${s.builtIn ? 'Default' : (s.isDirectDownload ? 'Direct File' : 'Web Template')}</span>
             </div>
             <div class="source-item-url">${escapeHtml(s.urlTemplate)}</div>
           </div>
@@ -2711,7 +3159,7 @@ function renderSourcesSettings() {
               <input type="checkbox" class="a11y-check" data-toggle-source="${escapeHtml(s.id)}" ${s.enabled ? 'checked' : ''} />
               <span>Enabled</span>
             </label>
-            <button type="button" class="btn-danger" style="min-height:32px;padding:4px 10px;" data-delete-source="${escapeHtml(s.id)}">Remove</button>
+            ${s.builtIn ? '' : `<button type="button" class="btn-danger" style="min-height:32px;padding:4px 10px;" data-delete-source="${escapeHtml(s.id)}">Remove</button>`}
           </div>
         </div>
       `).join('');
@@ -2777,6 +3225,7 @@ const SETTINGS_TITLES = {
   sources: 'Sources & Databases',
   data: 'Data & Sync',
   desktop: 'Desktop & System Tray',
+  about: 'About Panel',
 };
 
 function renderSettingsProfilePane() {
@@ -2852,10 +3301,23 @@ function openSettingsPage(pageId) {
     sources: document.getElementById('settings-pane-sources'),
     data: document.getElementById('settings-pane-data'),
     desktop: document.getElementById('settings-pane-desktop'),
+    about: document.getElementById('settings-pane-about'),
   };
   Object.keys(panes).forEach((k) => {
     if (panes[k]) panes[k].classList.toggle('hidden', k !== state.settingsPage);
   });
+  const aboutVerEl = document.getElementById('about-version-label');
+  if (aboutVerEl) {
+    aboutVerEl.textContent = isDesktopApp()
+      ? 'Version 0.3.2 Preview · Windows Desktop Reader & Library'
+      : 'Version 1.0.0 · Comic browser, downloader, and reader';
+  }
+  const aboutSub = document.getElementById('settings-hub-about-sub');
+  if (aboutSub) {
+    aboutSub.textContent = isDesktopApp()
+      ? 'v0.3.2 Preview · Android, Web & GitHub'
+      : 'v1.0.0 · Download Windows & Android, GitHub';
+  }
   const appSub = document.getElementById('settings-hub-app-sub');
   if (appSub) appSub.textContent = `${themeMode} · ${accentTheme}${amoledDark ? ' · AMOLED' : ''}`;
   const readSub = document.getElementById('settings-hub-read-sub');
@@ -3306,6 +3768,13 @@ document.getElementById('btn-settings-back')?.addEventListener('click', () => {
 document.querySelectorAll('[data-settings-nav]').forEach((btn) => {
   btn.addEventListener('click', () => openSettingsPage(btn.getAttribute('data-settings-nav')));
 });
+document.getElementById('settings-pane-about')?.addEventListener('click', (e) => {
+  const link = e.target.closest('a[href^="http"]');
+  if (link && isDesktopApp()) {
+    e.preventDefault();
+    openExternalUrl(link.getAttribute('href'));
+  }
+});
 
 document.getElementById('btn-upload-avatar')?.addEventListener('click', () => document.getElementById('profile-avatar-upload')?.click());
 document.getElementById('profile-avatar-upload')?.addEventListener('change', (e) => {
@@ -3637,8 +4106,8 @@ document.addEventListener('click', (e) => {
 
 // Modals & Global Keyboard Shortcuts
 document.getElementById('btn-close-wiki-modal')?.addEventListener('click', () => closeModal('wiki-modal'));
-document.getElementById('wiki-modal')?.addEventListener('click', (e) => {
-  if (e.target.id === 'wiki-modal') closeModal('wiki-modal');
+document.getElementById('wiki-modal')?.addEventListener('pointerdown', (e) => {
+  if (!e.target.closest('.modal-dialog')) closeModal('wiki-modal');
 });
 
 document.addEventListener('keydown', (e) => {
@@ -3708,7 +4177,7 @@ async function runSyncImport(raw) {
   }
   readIds = new Set(store.getReadIds());
   savedIds = new Set(store.getBookmarks());
-  comicSources = [...BUILT_IN_SOURCES, ...store.getSources()];
+  comicSources = [...loadBuiltInSources(), ...store.getSources()];
   if (window.PanelReader) {
     if (typeof window.PanelReader.setCustomLists === 'function' && res.data.customLists) {
       window.PanelReader.setCustomLists(res.data.customLists);

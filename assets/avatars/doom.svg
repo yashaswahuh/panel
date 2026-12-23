@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <radialGradient id="g-doom" cx="50%" cy="38%" r="72%">
+      <stop offset="0%" stop-color="#2c6f46"/>
+      <stop offset="100%" stop-color="#133320"/>
+    </radialGradient>
+  </defs>
+  <rect width="128" height="128" fill="url(#g-doom)"/>
+  <path d="M26 98 C24 60 36 24 64 20 C92 24 104 60 102 98 C86 108 42 108 26 98 Z" fill="#1b4d2e" stroke="#0d2616" stroke-width="3"/>
+  <path d="M40 42 C46 32 82 32 88 42 L91 74 C91 88 78 98 64 98 C50 98 37 88 37 74 Z" fill="#a8b0ba" stroke="#2c3138" stroke-width="3"/>
+  <path d="M46 58 L58 61 L56 66 L46 64 Z" fill="#f5f7fa"/>
+  <path d="M82 58 L70 61 L72 66 L82 64 Z" fill="#f5f7fa"/>
+  <g stroke="#2c3138" stroke-width="2.5" stroke-linecap="round">
+    <line x1="52" y1="78" x2="52" y2="88"/><line x1="58" y1="77" x2="58" y2="90"/>
+    <line x1="64" y1="77" x2="64" y2="91"/><line x1="70" y1="77" x2="70" y2="90"/>
+    <line x1="76" y1="78" x2="76" y2="88"/>
+  </g>
+</svg>

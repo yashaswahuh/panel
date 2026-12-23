@@ -332,15 +332,12 @@ async function main() {
   }
 
   console.log('Resolving avatar preset images...');
-  const avatarPresets = await mapLimit(seed.avatarPresets, CONCURRENCY, async (ap) => {
-    const { cover } = await fetchWikipediaSummaryAndCover(ap.wikiQuery);
-    return {
-      id: ap.id,
-      label: ap.label,
-      bgHex: ap.bgHex,
-      imageUrl: cover || ap.imageUrl || '',
-    };
-  });
+  const avatarPresets = seed.avatarPresets.map((ap) => ({
+    id: ap.id,
+    label: ap.label,
+    bgHex: ap.bgHex,
+    imageUrl: ap.imageUrl || `assets/avatars/${ap.id}.svg`,
+  }));
 
   console.log('Resolving featured runs (covers & download links)...');
   const featuredRuns = await mapLimit(seed.featuredRuns, CONCURRENCY, async (run) => {

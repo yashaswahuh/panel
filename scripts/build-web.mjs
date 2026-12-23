@@ -20,6 +20,7 @@ const REQUIRED_FILES = [
 
 const REQUIRED_DIRS = [
   'core',
+  'assets',
 ];
 
 const OPTIONAL_FILES = [

@@ -3,7 +3,6 @@ import * as PanelCore from './core/index.js';
 const {
   PanelEmptyState,
   escapeHtml,
-  isAllowedComicFile,
 } = PanelCore;
 
 function formatBytes(bytes) {
@@ -22,11 +21,30 @@ export function initDesktopExtras({ PanelApp, store } = {}) {
   if (!invoke) return null;
 
   const tasksMap = new Map();
+  const startedToastIds = new Set();
+  const openWhenDoneIds = new Set();
+  const SAVED_DL_DIR_KEY = 'panel_desktop_dl_dir_v1';
+  const BLOCKED_EXT_RE = /\.(apk|exe|msi|sh|bat|cmd|js|vbs|ps1|jar|html|htm|php|py|dmg|bin|scr|pkg)([?#].*)?$/i;
+
   let desktopPrefs = { tray_enabled: false, scan_on_startup: true, auto_crop_default: false };
-  let folders = [];
+  let defaultDlDir = '';
+  let customDlDir = (() => {
+    try { return localStorage.getItem(SAVED_DL_DIR_KEY) || ''; } catch { return ''; }
+  })();
 
   function toast(msg, tone = 'default') {
     if (PanelApp && typeof PanelApp.showToast === 'function') PanelApp.showToast(msg, tone);
+  }
+
+  function getActiveDownloadDir() {
+    return customDlDir || defaultDlDir || 'Downloads/PanelComics';
+  }
+
+  function syncDownloadFolderDisplay() {
+    const pathEl = document.getElementById('dl-mgr-folder-path');
+    const resetBtn = document.getElementById('btn-dl-mgr-reset-dir');
+    if (pathEl) pathEl.textContent = getActiveDownloadDir();
+    if (resetBtn) resetBtn.classList.toggle('hidden', !customDlDir);
   }
 
   function ensureSidebarDownloadsButton() {
@@ -59,7 +77,7 @@ export function initDesktopExtras({ PanelApp, store } = {}) {
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px;border-bottom:1px solid var(--panel-outline-subtle);">
         <div>
           <h2 class="panel-section-title">Downloads Manager</h2>
-          <p class="panel-section-subtitle">Validates .cbz, .cbr, .zip &amp; .pdf magic bytes</p>
+          <p class="panel-section-subtitle">Saves comic archives directly &amp; validates file headers</p>
         </div>
         <div style="display:flex;align-items:center;gap:6px;">
           <button type="button" id="btn-dl-mgr-clear" class="panel-section-action">Clear Done</button>
@@ -67,42 +85,65 @@ export function initDesktopExtras({ PanelApp, store } = {}) {
         </div>
       </div>
 
+      <div class="dl-mgr-folder-bar" style="padding:10px 16px;border-bottom:1px solid var(--panel-outline-subtle);display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <div style="min-width:0;flex:1;">
+          <div style="font-size:11px;color:var(--panel-text-secondary);text-transform:uppercase;letter-spacing:0.04em;">Download Folder</div>
+          <div id="dl-mgr-folder-path" class="source-item-url" style="margin-top:2px;"></div>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+          <button type="button" id="btn-dl-mgr-change-dir" class="tool-btn">Change Folder</button>
+          <button type="button" id="btn-dl-mgr-reset-dir" class="tool-btn hidden">Reset Default</button>
+        </div>
+      </div>
+
       <form id="dl-mgr-form" class="dl-mgr-form">
         <input id="dl-mgr-url" type="url" class="search-input" style="padding-left:14px;" placeholder="https://example.com/issue.cbz" required />
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-          <select id="dl-mgr-folder" class="select-pill" style="flex:1;max-width:none;" aria-label="Destination folder"></select>
+        <div style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;">
+          <label class="inline-check-label">
+            <input id="dl-mgr-add-lib" type="checkbox" class="a11y-check" checked />
+            <span>Add to library when done</span>
+          </label>
           <button type="submit" class="panel-btn panel-btn--primary" style="min-height:38px;">Download</button>
         </div>
-        <label class="inline-check-label">
-          <input id="dl-mgr-add-lib" type="checkbox" class="a11y-check" checked />
-          <span>Add to library when done</span>
-        </label>
       </form>
 
       <div id="dl-mgr-list" class="dl-mgr-list"></div>
     `;
     document.body.appendChild(panel);
+    syncDownloadFolderDisplay();
 
     document.getElementById('btn-dl-mgr-close')?.addEventListener('click', closeDownloadsPanel);
+    document.addEventListener('pointerdown', (e) => {
+      const p = document.getElementById('desktop-downloads-panel');
+      if (!p || !p.classList.contains('is-open')) return;
+      if (e.target.closest('#desktop-downloads-panel, #btn-desktop-downloads, [data-open-dl-mgr]')) return;
+      closeDownloadsPanel();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && panel.classList.contains('is-open')) {
+        closeDownloadsPanel();
+      }
+    });
+
     document.getElementById('btn-dl-mgr-clear')?.addEventListener('click', async () => {
       await invoke('downloads_clear_completed').catch(() => {});
       await refreshDownloadsList();
     });
 
-    const folderSel = document.getElementById('dl-mgr-folder');
-    folderSel?.addEventListener('change', async (e) => {
-      if (e.target.value === '__pick__') {
-        const picked = await invoke('pick_library_folder').catch(() => null);
-        if (picked) {
-          const opt = document.createElement('option');
-          opt.value = `dir:${picked}`;
-          opt.textContent = picked;
-          folderSel.insertBefore(opt, folderSel.lastElementChild);
-          folderSel.value = opt.value;
-        } else {
-          folderSel.selectedIndex = 0;
-        }
-      }
+    document.getElementById('btn-dl-mgr-change-dir')?.addEventListener('click', async () => {
+      const picked = await invoke('pick_library_folder').catch(() => null);
+      if (!picked) return;
+      customDlDir = picked;
+      try { localStorage.setItem(SAVED_DL_DIR_KEY, picked); } catch {}
+      syncDownloadFolderDisplay();
+      toast('Download folder updated');
+    });
+
+    document.getElementById('btn-dl-mgr-reset-dir')?.addEventListener('click', () => {
+      customDlDir = '';
+      try { localStorage.removeItem(SAVED_DL_DIR_KEY); } catch {}
+      syncDownloadFolderDisplay();
+      toast('Using default Downloads/PanelComics folder');
     });
 
     document.getElementById('dl-mgr-form')?.addEventListener('submit', async (e) => {
@@ -112,82 +153,47 @@ export function initDesktopExtras({ PanelApp, store } = {}) {
       const addToLib = !!document.getElementById('dl-mgr-add-lib')?.checked;
       await enqueueDownload(url, { addToLibrary: addToLib, clearInput: true });
     });
-
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && panel.classList.contains('is-open')) {
-        closeDownloadsPanel();
-      }
-    });
   }
 
-  async function populateFolderSelector() {
-    folders = await invoke('library_list_folders').catch(() => []);
-    if (!Array.isArray(folders)) folders = [];
-    const sel = document.getElementById('dl-mgr-folder');
-    if (!sel) return;
-    const prev = sel.value;
-    sel.innerHTML = folders.map((f) => `<option value="fid:${escapeHtml(f.id)}">${escapeHtml(f.label || f.path)}</option>`).join('') +
-      '<option value="__pick__">Choose custom folder...</option>';
-    if (prev && Array.from(sel.options).some((o) => o.value === prev)) {
-      sel.value = prev;
-    } else if (folders.length) {
-      sel.selectedIndex = 0;
-    }
-  }
-
-  async function resolveDestination() {
-    await populateFolderSelector();
-    const sel = document.getElementById('dl-mgr-folder');
-    const val = sel?.value || '';
-    if (val.startsWith('fid:')) {
-      const fid = val.slice(4);
-      const folder = folders.find((f) => String(f.id) === fid);
-      return { folder_id: fid, dest_dir: folder?.path || null };
-    }
-    if (val.startsWith('dir:')) {
-      return { folder_id: null, dest_dir: val.slice(4) };
-    }
-    const picked = await invoke('pick_library_folder').catch(() => null);
-    if (!picked) return null;
-    return { folder_id: null, dest_dir: picked };
-  }
-
-  async function enqueueDownload(url, { filename = null, addToLibrary = true, clearInput = false } = {}) {
+  async function enqueueDownload(
+    url,
+    {
+      title = null,
+      allowExtensionless = false,
+      addToLibrary = true,
+      openWhenDone = false,
+      clearInput = false,
+    } = {},
+  ) {
     const trimmed = String(url || '').trim();
     if (!/^https?:\/\//i.test(trimmed)) {
       toast('Download URL must start with http:// or https://', 'warning');
       return false;
     }
-    if (!isAllowedComicFile(trimmed)) {
-      openDownloadsPanel();
-      const urlEl = document.getElementById('dl-mgr-url');
-      if (urlEl) urlEl.value = trimmed;
-      toast('Only .cbz, .cbr, .zip, and .pdf downloads are allowed.', 'warning');
-      return false;
-    }
-
-    const dest = await resolveDestination();
-    if (!dest) {
-      toast('Choose a destination folder to save the comic.', 'warning');
+    if (!allowExtensionless && BLOCKED_EXT_RE.test(trimmed)) {
+      toast('Blocked unsafe file type. Only comic archives (.cbz, .cbr, .zip, .pdf, etc.) are allowed.', 'warning');
       return false;
     }
 
     try {
       const task = await invoke('downloads_enqueue', {
         url: trimmed,
-        filename,
-        folder_id: dest.folder_id,
-        dest_dir: dest.dest_dir,
-        add_to_library: addToLibrary,
+        title: title ? String(title).trim() : null,
+        allow_extensionless: !!allowExtensionless,
+        folder_id: null,
+        dest_dir: customDlDir || null,
+        add_to_library: !!addToLibrary,
       });
-      if (task?.id) tasksMap.set(String(task.id), task);
+      if (task?.id) {
+        const idStr = String(task.id);
+        tasksMap.set(idStr, task);
+        if (openWhenDone) openWhenDoneIds.add(idStr);
+      }
       if (clearInput) {
         const urlEl = document.getElementById('dl-mgr-url');
         if (urlEl) urlEl.value = '';
       }
       renderDownloadsList();
-      openDownloadsPanel();
-      toast('Download queued', 'success');
       return true;
     } catch (err) {
       toast(String(err) || 'Failed to enqueue download.', 'warning');
@@ -197,24 +203,58 @@ export function initDesktopExtras({ PanelApp, store } = {}) {
 
   function updateDownloadsBadge() {
     const badge = document.getElementById('desktop-downloads-badge');
-    if (!badge) return;
-    let active = 0;
+    const activeTasks = [];
     for (const t of tasksMap.values()) {
-      if (t.status === 'queued' || t.status === 'downloading') active += 1;
+      if (t.status === 'queued' || t.status === 'downloading') activeTasks.push(t);
     }
-    badge.textContent = String(active);
-    badge.classList.toggle('hidden', active === 0);
+    if (badge) {
+      badge.textContent = String(activeTasks.length);
+      badge.classList.toggle('hidden', activeTasks.length === 0);
+    }
+    let banner = document.getElementById('desktop-dl-banner');
+    if (!activeTasks.length) {
+      banner?.classList.add('hidden');
+      return;
+    }
+    if (!banner) {
+      banner = document.createElement('button');
+      banner.id = 'desktop-dl-banner';
+      banner.type = 'button';
+      banner.className = 'desktop-dl-banner';
+      banner.setAttribute('aria-live', 'polite');
+      banner.addEventListener('click', () => openDownloadsPanel());
+      document.body.appendChild(banner);
+    }
+    const lead = activeTasks[activeTasks.length - 1];
+    const total = Number(lead.total_bytes) || 0;
+    const done = Number(lead.bytes_downloaded) || 0;
+    const pct = typeof lead.progress === 'number' && total > 0
+      ? lead.progress
+      : (total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0);
+    const displayName = lead.title || lead.filename || 'Comic';
+    const label = lead.status === 'queued'
+      ? `Starting download: ${displayName}…`
+      : `Downloading ${displayName}${total > 0 ? ` · ${pct}%` : ` · ${formatBytes(done)}`}`;
+    const extra = activeTasks.length > 1 ? ` (+${activeTasks.length - 1})` : '';
+    banner.innerHTML = `
+      <div class="desktop-dl-banner-row">
+        <span class="desktop-dl-dot" aria-hidden="true"></span>
+        <span class="desktop-dl-banner-text">${escapeHtml(label + extra)}</span>
+      </div>
+      <div class="desktop-dl-banner-bar"><div class="desktop-dl-banner-fill" style="width:${total > 0 ? pct : 35}%;"></div></div>
+    `;
+    banner.classList.remove('hidden');
   }
 
   function renderDownloadsList() {
     updateDownloadsBadge();
     const listEl = document.getElementById('dl-mgr-list');
     if (!listEl) return;
-    const tasks = Array.from(tasksMap.values()).reverse();
+    const tasks = Array.from(tasksMap.values());
     if (!tasks.length) {
       listEl.innerHTML = PanelEmptyState({
         title: 'No downloads yet',
-        message: 'Paste a direct .cbz, .cbr, .zip, or .pdf URL above to download and verify it locally.',
+        message: 'Click a comic source or paste a direct comic archive URL above to download.',
       });
       return;
     }
@@ -222,16 +262,23 @@ export function initDesktopExtras({ PanelApp, store } = {}) {
     listEl.innerHTML = tasks.map((t) => {
       const total = Number(t.total_bytes) || 0;
       const done = Number(t.bytes_downloaded) || 0;
-      const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : (t.status === 'completed' ? 100 : 0);
+      const pct = t.status === 'completed'
+        ? 100
+        : (typeof t.progress === 'number' && total > 0
+          ? t.progress
+          : (total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0));
       const statusCls = `is-${t.status || 'queued'}`;
       const tid = escapeHtml(t.id);
+      const heading = t.title || t.filename || t.url;
+      const isFinished = t.status === 'completed' || t.status === 'failed' || t.status === 'cancelled';
 
       return `
         <article class="download-task-card">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-            <strong style="font-size:13px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(t.filename || t.url)}</strong>
+            <strong style="font-size:13px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(heading)}</strong>
             <span class="download-status-badge ${statusCls}">${escapeHtml(t.status || 'queued')}</span>
           </div>
+          ${t.filename && t.filename !== heading ? `<div style="font-size:11px;color:var(--panel-text-secondary);">${escapeHtml(t.filename)}</div>` : ''}
           <div class="source-item-url">${escapeHtml(t.dest_path || t.dest_dir || '')}</div>
           <div class="panel-progress-bar"><div class="panel-progress-fill" style="width:${pct}%;"></div></div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:var(--panel-text-secondary);">
@@ -243,7 +290,10 @@ export function initDesktopExtras({ PanelApp, store } = {}) {
             ${t.status === 'paused' ? `<button type="button" class="tool-btn" data-dl-act="resume" data-dl-id="${tid}">Resume</button>` : ''}
             ${t.status === 'failed' ? `<button type="button" class="tool-btn" data-dl-act="retry" data-dl-id="${tid}">Retry</button>` : ''}
             ${(t.status === 'queued' || t.status === 'downloading' || t.status === 'paused') ? `<button type="button" class="tool-btn" data-dl-act="cancel" data-dl-id="${tid}">Cancel</button>` : ''}
+            ${(t.status === 'queued' || t.status === 'downloading' || t.status === 'paused') ? `<button type="button" class="tool-btn ${openWhenDoneIds.has(String(t.id)) ? 'is-active' : ''}" data-dl-autoopen="${tid}">${openWhenDoneIds.has(String(t.id)) ? '✓ Open when done' : 'Open when done'}</button>` : ''}
             ${t.status === 'completed' ? `<button type="button" class="panel-btn panel-btn--primary" style="min-height:32px;padding:4px 12px;font-size:12px;" data-dl-open="${tid}">Open in Reader</button>` : ''}
+            ${t.status === 'completed' ? `<button type="button" class="tool-btn" data-dl-folder="${tid}">Show in Folder</button>` : ''}
+            ${isFinished ? `<button type="button" class="tool-btn" data-dl-act="remove" data-dl-id="${tid}">Remove</button>` : ''}
           </div>
         </article>
       `;
@@ -255,6 +305,22 @@ export function initDesktopExtras({ PanelApp, store } = {}) {
         const id = btn.getAttribute('data-dl-id');
         await invoke(`downloads_${act}`, { id }).catch((e) => toast(String(e), 'warning'));
         await refreshDownloadsList();
+      });
+    });
+
+    listEl.querySelectorAll('[data-dl-autoopen]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = String(btn.getAttribute('data-dl-autoopen'));
+        if (openWhenDoneIds.has(id)) openWhenDoneIds.delete(id);
+        else openWhenDoneIds.add(id);
+        renderDownloadsList();
+      });
+    });
+
+    listEl.querySelectorAll('[data-dl-folder]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = String(btn.getAttribute('data-dl-folder'));
+        await invoke('downloads_show_in_folder', { id }).catch((e) => toast(String(e), 'warning'));
       });
     });
 
@@ -283,7 +349,7 @@ export function initDesktopExtras({ PanelApp, store } = {}) {
 
   function openDownloadsPanel() {
     ensureDownloadsPanel();
-    populateFolderSelector();
+    syncDownloadFolderDisplay();
     refreshDownloadsList();
     const panel = document.getElementById('desktop-downloads-panel');
     if (panel) {
@@ -300,7 +366,6 @@ export function initDesktopExtras({ PanelApp, store } = {}) {
     }
   }
 
-  // Desktop Prefs & System Tray
   function syncDesktopPrefsUI() {
     const trayChk = document.getElementById('desktop-tray-enabled-check');
     const scanChk = document.getElementById('desktop-scan-startup-check');
@@ -333,17 +398,40 @@ export function initDesktopExtras({ PanelApp, store } = {}) {
     });
   }
 
-  // Listeners
   if (listen) {
     listen('panel://download-progress', (ev) => {
       const task = ev?.payload;
       if (!task || !task.id) return;
-      tasksMap.set(String(task.id), task);
+      const idStr = String(task.id);
+      tasksMap.set(idStr, task);
       renderDownloadsList();
-      if (task.status === 'completed') {
-        toast(`Downloaded: ${task.filename || 'Comic'}`, 'success');
+      if (task.status === 'downloading' && !startedToastIds.has(idStr)) {
+        startedToastIds.add(idStr);
+        toast(`Download started: ${task.title || task.filename || 'Comic'}`);
+      } else if (task.status === 'completed') {
+        startedToastIds.delete(idStr);
+        toast(`Downloaded: ${task.filename || task.title || 'Comic'}`, 'success');
+        if (openWhenDoneIds.has(idStr)) {
+          openWhenDoneIds.delete(idStr);
+          closeDownloadsPanel();
+          if (task.comic_id && window.PanelReader?.openDesktopComic) {
+            window.PanelReader.openDesktopComic(task.comic_id).catch(() => {});
+          } else if (task.dest_path && window.PanelReader?.openDesktopPath) {
+            window.PanelReader.openDesktopPath(task.dest_path).catch(() => {});
+          }
+        }
       } else if (task.status === 'failed' && task.error) {
+        startedToastIds.delete(idStr);
         toast(`Download failed: ${task.error}`, 'warning');
+      }
+    }).catch(() => {});
+
+    listen('panel://download-removed', (ev) => {
+      const idStr = String(ev?.payload || '');
+      if (idStr) {
+        tasksMap.delete(idStr);
+        openWhenDoneIds.delete(idStr);
+        renderDownloadsList();
       }
     }).catch(() => {});
 
@@ -365,11 +453,81 @@ export function initDesktopExtras({ PanelApp, store } = {}) {
     }).catch(() => {});
   }
 
-  // Init
+  function ensureDesktopTitlebar() {
+    if (document.getElementById('desktop-titlebar')) return;
+    document.documentElement.classList.add('is-desktop-frameless');
+
+    const bar = document.createElement('header');
+    bar.id = 'desktop-titlebar';
+    bar.className = 'desktop-titlebar';
+    bar.innerHTML = `
+      <div class="desktop-titlebar-drag" data-tauri-drag-region>
+        <div class="desktop-titlebar-brand" data-tauri-drag-region>
+          <img src="favicon.png" alt="" width="16" height="16" class="desktop-titlebar-logo" aria-hidden="true" data-tauri-drag-region />
+          <span class="desktop-titlebar-title" data-tauri-drag-region>Panel</span>
+        </div>
+      </div>
+      <div class="desktop-window-controls" role="group" aria-label="Window controls">
+        <button type="button" id="btn-win-min" class="win-ctrl-btn" aria-label="Minimize window" title="Minimize">
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" aria-hidden="true"><line x1="2" y1="6.5" x2="10" y2="6.5"/></svg>
+        </button>
+        <button type="button" id="btn-win-max" class="win-ctrl-btn" aria-label="Maximize window" title="Maximize">
+          <svg class="win-icon-max" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="8" height="8" rx="1.5"/></svg>
+          <svg class="win-icon-restore hidden" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3.5" width="6.5" height="6.5" rx="1.2"/><path d="M4 3.5V2.7c0-.7.5-1.2 1.2-1.2h4.1c.7 0 1.2.5 1.2 1.2v4.1c0 .7-.5 1.2-1.2 1.2H8.5"/></svg>
+        </button>
+        <button type="button" id="btn-win-close" class="win-ctrl-btn win-ctrl-close" aria-label="Close window" title="Close">
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5"/><line x1="9.5" y1="2.5" x2="2.5" y2="9.5"/></svg>
+        </button>
+      </div>
+    `;
+    document.body.prepend(bar);
+
+    const maxBtn = bar.querySelector('#btn-win-max');
+    const iconMax = bar.querySelector('.win-icon-max');
+    const iconRestore = bar.querySelector('.win-icon-restore');
+    function syncMaxState(isMax) {
+      const maximized = Boolean(isMax);
+      iconMax?.classList.toggle('hidden', maximized);
+      iconRestore?.classList.toggle('hidden', !maximized);
+      if (maxBtn) {
+        maxBtn.setAttribute('aria-label', maximized ? 'Restore window' : 'Maximize window');
+        maxBtn.setAttribute('title', maximized ? 'Restore' : 'Maximize');
+      }
+    }
+
+    bar.querySelector('#btn-win-min')?.addEventListener('click', () => {
+      invoke('window_minimize').catch(() => {});
+    });
+    maxBtn?.addEventListener('click', () => {
+      invoke('window_toggle_maximize').then(syncMaxState).catch(() => {});
+    });
+    bar.querySelector('#btn-win-close')?.addEventListener('click', () => {
+      invoke('window_close').catch(() => {});
+    });
+    bar.querySelector('.desktop-titlebar-drag')?.addEventListener('dblclick', () => {
+      invoke('window_toggle_maximize').then(syncMaxState).catch(() => {});
+    });
+
+    invoke('window_is_maximized').then(syncMaxState).catch(() => {});
+    if (listen) {
+      listen('panel://window-maximized', (ev) => syncMaxState(ev?.payload)).catch(() => {});
+    }
+  }
+
+  ensureDesktopTitlebar();
   ensureSidebarDownloadsButton();
   ensureDownloadsPanel();
   bindDesktopPrefsControls();
   refreshDownloadsList();
+
+  invoke('downloads_get_default_dir')
+    .then((dir) => {
+      if (dir && typeof dir === 'string') {
+        defaultDlDir = dir;
+        syncDownloadFolderDisplay();
+      }
+    })
+    .catch(() => {});
 
   invoke('get_desktop_prefs')
     .then((prefs) => {
